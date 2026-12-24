@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, ApiError, type ProductPresentationReference } from '../api'
+import { ApiError, type ProductPresentationReference } from '../api'
 import ProductPresentationSummary from '../components/ProductPresentationSummary.vue'
 import { locale, t } from '../i18n'
 import {
@@ -57,7 +59,7 @@ async function loadState() {
   management.value = null
   setEditor(null)
   try {
-    const state = await api.productPresentationState(selected)
+    const state = await operationsApi.productPresentationState(selected)
     if (version !== loadVersion || selected !== productId.value) return
     management.value = state
     setEditor(state.draft ?? state.published)
@@ -69,10 +71,11 @@ async function loadState() {
 async function load() {
   operation.value = 'load'; error.value = ''
   try {
-    products.value = await api.productPresentationProducts()
+    products.value = await operationsApi.productPresentationProducts()
     if (!productId.value && typeof route.query.productId === 'string') productId.value = route.query.productId
     if (!products.value.some(product => product.id === productId.value)) productId.value = products.value[0]?.id ?? ''
     if (productId.value) await loadState()
+    else operation.value = null
   } catch (reason) { error.value = problemCopy(reason); operation.value = null }
 }
 
@@ -85,7 +88,7 @@ async function edit() {
   if (!productId.value || operation.value || management.value?.draft) return
   operation.value = 'edit'; error.value = ''; success.value = ''; conflict.value = false
   try {
-    const draft = await api.saveProductPresentationDraft(productId.value, {
+    const draft = await operationsApi.saveProductPresentationDraft(productId.value, {
       expectedDraftRevisionId: null,
       expectedEntityVersion: null,
       summaryVi: null,
@@ -107,7 +110,7 @@ async function save() {
   }
   operation.value = 'save'; error.value = ''; fieldError.value = ''; success.value = ''; conflict.value = false
   try {
-    const saved = await api.saveProductPresentationDraft(productId.value, {
+    const saved = await operationsApi.saveProductPresentationDraft(productId.value, {
       expectedDraftRevisionId: draft.id,
       expectedEntityVersion: draft.entityVersion,
       summaryVi: summaryVi.value.trim() || null,
@@ -130,7 +133,7 @@ async function publish() {
   }
   operation.value = 'publish'; error.value = ''; fieldError.value = ''; success.value = ''; conflict.value = false
   try {
-    const published = await api.publishProductPresentation(productId.value, {
+    const published = await operationsApi.publishProductPresentation(productId.value, {
       expectedDraftRevisionId: draft.id,
       expectedEntityVersion: draft.entityVersion,
       expectedPublishedRevisionId: management.value?.published?.id ?? null,

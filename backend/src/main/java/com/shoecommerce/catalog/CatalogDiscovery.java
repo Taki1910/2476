@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 final class CatalogDiscovery {
     private static final Pattern PRICE = Pattern.compile(
             "(?:\\bduoi\\b|\\bunder\\b|\\bless\\s+than\\b|<=)\\s*(\\d+(?:[.,]\\d+)?)\\s*(trieu|million|tr|m)?\\b");
+    private static final Pattern EU_SIZE = Pattern.compile("(?:\\b(?:size|eu|co)\\s+)?\\b(3[5-9]|4[0-8])\\b");
     private static final Pattern SKU = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)+");
     private static final Set<String> STOP_WORDS = Set.of(
             "giay", "shoe", "shoes", "sneaker", "sneakers", "mau", "color", "colour",
@@ -26,7 +27,8 @@ final class CatalogDiscovery {
             "NAVY", Set.of("xanh navy", "navy"));
     private static final Map<String, Set<String>> CATEGORY_ALIASES = Map.of(
             "RUNNING", Set.of("chay bo", "running", "road running"),
-            "EVERYDAY", Set.of("hang ngay", "everyday", "daily", "lifestyle", "canvas", "smart casual", "casual daily"),
+            "EVERYDAY", Set.of("hang ngay", "everyday", "daily", "lifestyle", "canvas", "smart casual", "casual daily",
+                    "van phong", "di lam", "cong so"),
             "TRAIL", Set.of("dia hinh", "trail", "trail walking", "trail running"),
             "COURT", Set.of("court"),
             "TRAINING", Set.of("tap luyen", "training"),
@@ -47,10 +49,16 @@ final class CatalogDiscovery {
         if (maximumPrice != null) residual = normalize(PRICE.matcher(priceSource).replaceAll(" "));
         residual = removeRecognizedPhrases(residual, colors, COLOR_ALIASES);
         residual = removeRecognizedPhrases(residual, categories, CATEGORY_ALIASES);
+        Set<String> sizes = new LinkedHashSet<>();
+        if (sku == null) {
+            Matcher sizeMatcher = EU_SIZE.matcher(residual);
+            while (sizeMatcher.find()) sizes.add(sizeMatcher.group(1));
+            if (!sizes.isEmpty()) residual = normalize(sizeMatcher.replaceAll(" "));
+        }
         List<String> terms = List.of(residual.split(" ")).stream()
                 .filter(token -> !token.isBlank() && !STOP_WORDS.contains(token) && !token.matches("\\d+(?:[.,]\\d+)?"))
                 .distinct().toList();
-        return new QueryIntent(normalized, colors, categories, maximumPrice, terms, sku);
+        return new QueryIntent(normalized, colors, categories, maximumPrice, Set.copyOf(sizes), terms, sku);
     }
 
     static Outcome rank(QueryIntent intent, List<SearchDocument> documents) {
@@ -106,6 +114,7 @@ final class CatalogDiscovery {
         Set<String> documentCategories = recognized(document.category() + " " + document.collection() + " "
                 + String.join(" ", document.attributes()), CATEGORY_ALIASES);
         if (!documentCategories.containsAll(intent.categories())) return 0;
+        if (!intent.sizes().isEmpty() && !document.availableSizes().containsAll(intent.sizes())) return 0;
 
         String searchable = normalize(document.name() + " " + document.category() + " " + document.collection()
                 + " " + String.join(" ", document.colors()) + " " + String.join(" ", document.attributes()));
@@ -113,11 +122,12 @@ final class CatalogDiscovery {
         boolean allTerms = intent.terms().isEmpty() || intent.terms().stream().allMatch(searchable::contains);
         if (!allTerms) return 0;
         if (intent.terms().isEmpty() && intent.colorFamilies().isEmpty() && intent.categories().isEmpty()
-                && intent.maximumPrice() == null) return 0;
+                && intent.sizes().isEmpty() && intent.maximumPrice() == null) return 0;
 
         int score = nameTerms ? 650 : 250;
         score += intent.colorFamilies().size() * 120;
         score += intent.categories().size() * 120;
+        score += intent.sizes().size() * 120;
         if (intent.maximumPrice() != null) score += 40;
         return score;
     }
@@ -129,6 +139,7 @@ final class CatalogDiscovery {
         String searchable = normalize(document.name() + " " + document.category() + " " + document.collection());
         int score = intersectionSize(intent.colorFamilies(), colors) * 40
                 + intersectionSize(intent.categories(), categories) * 30;
+        if (!intent.sizes().isEmpty() && document.availableSizes().containsAll(intent.sizes())) score += 25;
         score += (int) intent.terms().stream().filter(searchable::contains).count() * 20;
         if (intent.maximumPrice() != null && document.fromAmount() <= intent.maximumPrice()) score += 10;
         return score;
@@ -157,6 +168,7 @@ final class CatalogDiscovery {
         if (!recognized(document.category() + " " + document.collection() + " "
                 + String.join(" ", document.attributes()), CATEGORY_ALIASES)
                 .containsAll(intent.categories())) return false;
+        if (!intent.sizes().isEmpty() && !document.availableSizes().containsAll(intent.sizes())) return false;
         return true;
     }
 
@@ -231,15 +243,23 @@ final class CatalogDiscovery {
     }
 
     record QueryIntent(String normalizedQuery, Set<String> colorFamilies, Set<String> categories,
-            Long maximumPrice, List<String> terms, String sku) { }
+            Long maximumPrice, Set<String> sizes, List<String> terms, String sku) { }
 
     record SearchDocument(UUID productId, String name, String category, String collection,
-            Set<String> colors, Set<String> skus, Set<String> attributes, long fromAmount,
-            long availableVariantCount, int merchandisingRank) {
+            Set<String> colors, Set<String> skus, Set<String> attributes, Set<String> availableSizes,
+            long fromAmount, long availableVariantCount, int merchandisingRank) {
         SearchDocument {
             colors = Set.copyOf(colors);
             skus = Set.copyOf(skus);
             attributes = Set.copyOf(attributes);
+            availableSizes = Set.copyOf(availableSizes);
+        }
+
+        SearchDocument(UUID productId, String name, String category, String collection,
+                Set<String> colors, Set<String> skus, Set<String> attributes, long fromAmount,
+                long availableVariantCount, int merchandisingRank) {
+            this(productId, name, category, collection, colors, skus, attributes, Set.of(),
+                    fromAmount, availableVariantCount, merchandisingRank);
         }
     }
 

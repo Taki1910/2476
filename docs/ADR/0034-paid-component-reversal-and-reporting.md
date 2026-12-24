@@ -34,6 +34,18 @@ locking and transactional capacity checks; provider calls remain outside the
 transaction. Deploy the migration before the updated application; an old binary
 is not a safe rollback after SHIPPING rows have been written.
 
+Persist the provider outcome on the existing attempt before applying the local
+financial transition. V39 adds a nullable outcome, leaving historical attempts
+untouched. The application transaction retains the Order → Payment → Void locks
+and promotes allocations only after validating the saved result. If that
+transaction fails, the same authorized command and key can apply the evidence
+without calling the provider again. A provider failure still records UNKNOWN and
+retains reversal capacity. A SQL Server 1205/1222 while saving evidence permits
+one local reattempt of that evidence write while the result is still available.
+Neither provider requests nor financial transitions are automatically retried.
+If evidence cannot be saved, reconcile the provider outcome before sending any
+further reversal request.
+
 Reporting preserves existing v1 settled-receipt fields. Add merchandise,
 discount, shipping and reversal breakdowns. Product net uses paid merchandise
 minus SNAPSHOT_V2 merchandise reversals. Capture and reversal are recognized on

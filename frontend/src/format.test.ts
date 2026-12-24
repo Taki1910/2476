@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from './api'
-import { cartErrorCopy, errorCopy, formatDateTime, formatVnd, isExpired, pickupDisplayState, posErrorCopy } from './format'
+import { cartErrorCopy, errorCopy, formatDateTime, formatPromotionBadge, formatVnd, isExpired, pickupDisplayState, posErrorCopy, previewDiscountedAmount } from './format'
 import { setLocale, t } from './i18n'
 
 describe('storefront presentation rules', () => {
@@ -73,5 +73,33 @@ describe('storefront presentation rules', () => {
   it('does not count cancelled orders without fulfillment as needing pickup setup', () => {
     expect(pickupDisplayState({ orderStatus: 'CANCELLED', fulfillmentStatus: 'NOT_CREATED' })).toBe('CANCELLED')
     expect(pickupDisplayState({ orderStatus: 'PAID', fulfillmentStatus: 'NOT_CREATED' })).toBe('NOT_CREATED')
+  })
+
+  it('formats active item promotion badges and discounted preview amounts', () => {
+    setLocale('vi-VN')
+    const percentPromo = { name: 'Court Weekend', effectType: 'ITEM_PERCENT', percentageValue: 10, fixedAmount: null, discountedFromAmount: 1341000 }
+    expect(formatPromotionBadge(percentPromo)).toBe('-10%')
+    expect(previewDiscountedAmount(1490000, percentPromo)).toBe(1341000)
+
+    const fixedPromo = { name: 'Metro unit saving', effectType: 'ITEM_FIXED', percentageValue: null, fixedAmount: 100000, discountedFromAmount: 1690000 }
+    expect(formatPromotionBadge(fixedPromo)).toMatch(/-100\.000/)
+    expect(previewDiscountedAmount(1790000, fixedPromo)).toBe(1690000)
+  })
+
+  it('delegates VOUCHER_* errors in cartErrorCopy to localized voucher copy instead of generic 500 copy', () => {
+    setLocale('en')
+    const message = cartErrorCopy(new ApiError(400, 'VOUCHER_EXPIRED', 'raw backend detail'), [])
+    expect(message).toContain('expired')
+    expect(message).not.toContain('temporarily unavailable')
+    expect(message).not.toContain('raw backend detail')
+  })
+
+  it('localizes registration throttling with retry delay in both locales', () => {
+    const timed = new ApiError(429, 'REGISTRATION_RATE_LIMITED', 'raw limit detail', undefined, 900)
+    setLocale('vi-VN')
+    expect(errorCopy(timed)).toContain('900 giây')
+    setLocale('en')
+    expect(errorCopy(timed)).toContain('900 seconds')
+    expect(errorCopy(new ApiError(429, 'REGISTRATION_RATE_LIMITED', 'raw'))).toContain('try again later')
   })
 })

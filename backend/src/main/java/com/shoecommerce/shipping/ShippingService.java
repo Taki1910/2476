@@ -1,8 +1,9 @@
 package com.shoecommerce.shipping;
 
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -65,7 +66,7 @@ public class ShippingService {
                     WHEN destination_district_code IS NOT NULL THEN 5 ELSE 6 END,
                   priority DESC
                 """, (rs, row) -> new Quote(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3)),
-                destination.provinceCode(), destination.districtCode(), Timestamp.from(at), Timestamp.from(at), locationId, branchId);
+                destination.provinceCode(), destination.districtCode(), utc(at), utc(at), locationId, branchId);
         if (matches.isEmpty()) throw new BusinessConflictException("SHIPPING_DESTINATION_UNSUPPORTED", "Delivery is not currently available for this destination.");
         return matches.getFirst();
     }
@@ -82,13 +83,23 @@ public class ShippingService {
     @Transactional(readOnly = true)
     public List<RuleView> rules(SessionPrincipal actor) {
         authorization.requirePermission(actor, PermissionCode.SHIPPING_RATE_MANAGE);
+        if (authorization.hasPermission(actor, PermissionCode.IDENTITY_MANAGE)) {
+            return jdbc.query("""
+                    SELECT public_id,family_public_id,revision_number,status,origin_scope,origin_location_public_id,origin_branch_public_id,
+                      destination_province_code,destination_district_code,zone_code,fee_amount,priority,valid_from,valid_to
+                    FROM shipping_rate_rule ORDER BY family_public_id,revision_number DESC
+                    """, ShippingService::mapRule);
+        }
         return jdbc.query("""
-                SELECT public_id,family_public_id,revision_number,status,origin_scope,origin_location_public_id,origin_branch_public_id,
-                  destination_province_code,destination_district_code,zone_code,fee_amount,priority,valid_from,valid_to
-                FROM shipping_rate_rule ORDER BY family_public_id,revision_number DESC
-                """, (rs, row) -> new RuleView(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getInt(3),rs.getString(4),
-                        rs.getString(5),rs.getObject(6,UUID.class),rs.getObject(7,UUID.class),rs.getString(8),rs.getString(9),rs.getString(10),rs.getLong(11),
-                        rs.getInt(12),rs.getTimestamp(13).toInstant(),rs.getTimestamp(14)==null?null:rs.getTimestamp(14).toInstant()));
+                SELECT r.public_id,r.family_public_id,r.revision_number,r.status,r.origin_scope,r.origin_location_public_id,r.origin_branch_public_id,
+                  r.destination_province_code,r.destination_district_code,r.zone_code,r.fee_amount,r.priority,r.valid_from,r.valid_to
+                FROM shipping_rate_rule r
+                JOIN org_location l ON l.public_id = r.origin_location_public_id AND l.enabled = 1
+                JOIN org_branch b ON b.id = l.branch_id AND b.enabled = 1
+                JOIN iam_staff_assignment a ON a.location_id = l.id AND a.branch_id = b.id AND a.account_id = ? AND a.active = 1
+                WHERE r.origin_scope = 'LOCATION'
+                ORDER BY r.family_public_id, r.revision_number DESC
+                """, ShippingService::mapRule, actor.accountId());
     }
     @Transactional(readOnly=true)
     public List<LocationReference> locations(SessionPrincipal actor){authorization.requirePermission(actor,PermissionCode.SHIPPING_RATE_MANAGE);return jdbc.query("""
@@ -112,8 +123,8 @@ public class ShippingService {
                 zone_code,fee_amount,priority,valid_from,valid_to,created_by_account_public_id,created_at)
               VALUES (?,?,?, 'DRAFT', ?, ?, ?, ?,?,?,?,?,?,?,?,?)
               """, publicId,family,revision,request.originScope(),request.originLocationId(),branchId,request.provinceCode(),
-                    request.districtCode(),request.zoneCode(),request.feeAmount(),request.priority(),Timestamp.from(request.validFrom()),
-                    request.validTo()==null?null:Timestamp.from(request.validTo()),actor.publicId(),Timestamp.from(clock.instant()));
+                    request.districtCode(),request.zoneCode(),request.feeAmount(),request.priority(),utc(request.validFrom()),
+                    utc(request.validTo()),actor.publicId(),utc(clock.instant()));
         } catch (DuplicateKeyException duplicate) {
             throw new BusinessConflictException("SHIPPING_RULE_REVISION_EXISTS", "This rule revision already exists.");
         }
@@ -122,16 +133,21 @@ public class ShippingService {
 
     @Transactional
     public RuleView editDraft(SessionPrincipal actor, UUID id, Draft request) {
+        authorization.requirePermission(actor, PermissionCode.SHIPPING_RATE_MANAGE);
         RuleView current=rule(id);
+        authorizeScope(actor,current.originScope(),current.originLocationId());
         if(!"DRAFT".equals(current.status())) throw new BusinessConflictException("SHIPPING_RULE_IMMUTABLE","Published shipping revisions are immutable.");
-        authorizeScope(actor,current.originScope(),current.originLocationId()); authorizeScope(actor,request.originScope(),request.originLocationId()); validateDraft(request);
+        authorizeScope(actor,request.originScope(),request.originLocationId()); validateDraft(request);
         UUID branchId=null;
-        jdbc.update("""
+        int updated = jdbc.update("""
           UPDATE shipping_rate_rule SET origin_scope=?,origin_location_public_id=?,origin_branch_public_id=?,
             destination_province_code=?,destination_district_code=?,zone_code=?,fee_amount=?,priority=?,valid_from=?,valid_to=?
           WHERE public_id=? AND status='DRAFT'
           """,request.originScope(),request.originLocationId(),branchId,request.provinceCode(),request.districtCode(),request.zoneCode(),
-          request.feeAmount(),request.priority(),Timestamp.from(request.validFrom()),request.validTo()==null?null:Timestamp.from(request.validTo()),id);
+          request.feeAmount(),request.priority(),utc(request.validFrom()),utc(request.validTo()),id);
+        if (updated != 1) {
+            throw new BusinessConflictException("SHIPPING_RULE_IMMUTABLE", "Published shipping revisions are immutable.");
+        }
         return rule(id);
     }
 
@@ -139,8 +155,8 @@ public class ShippingService {
     public RuleView publish(SessionPrincipal actor, UUID id) {
         authorization.requirePermission(actor, PermissionCode.SHIPPING_RATE_MANAGE);
         RuleView draft=rule(id);
-        if (!"DRAFT".equals(draft.status())) throw new BusinessConflictException("SHIPPING_RULE_IMMUTABLE", "Only draft revisions can be published.");
         authorizeScope(actor,draft.originScope(),draft.originLocationId());
+        if (!"DRAFT".equals(draft.status())) throw new BusinessConflictException("SHIPPING_RULE_IMMUTABLE", "Only draft revisions can be published.");
         Integer conflicts=jdbc.queryForObject("""
           SELECT COUNT(*) FROM shipping_rate_rule WITH (UPDLOCK,HOLDLOCK,INDEX(IX_shipping_rate_rule_conflict))
           WHERE public_id<>? AND status='PUBLISHED' AND origin_scope=?
@@ -151,9 +167,13 @@ public class ShippingService {
             AND priority=? AND valid_from < COALESCE(?,CONVERT(datetime2,'9999-12-31'))
             AND ? < COALESCE(valid_to,CONVERT(datetime2,'9999-12-31'))
           """,Integer.class,id,draft.originScope(),draft.originLocationId(),draft.originLocationId(),draft.originBranchId(),draft.originBranchId(),draft.provinceCode(),
-                draft.districtCode(),draft.districtCode(),draft.priority(),draft.validTo()==null?null:Timestamp.from(draft.validTo()),Timestamp.from(draft.validFrom()));
+                draft.districtCode(),draft.districtCode(),draft.priority(),utc(draft.validTo()),utc(draft.validFrom()));
         if (conflicts!=null && conflicts>0) throw new BusinessConflictException("SHIPPING_RULE_OVERLAP", "A conflicting shipping rule is already effective in this period.");
-        jdbc.update("UPDATE shipping_rate_rule SET status='PUBLISHED',published_at=? WHERE public_id=? AND status='DRAFT'",Timestamp.from(clock.instant()),id);
+        int updated = jdbc.update("UPDATE shipping_rate_rule SET status='PUBLISHED',published_at=? WHERE public_id=? AND status='DRAFT'",
+                utc(clock.instant()), id);
+        if (updated != 1) {
+            throw new BusinessConflictException("SHIPPING_RULE_IMMUTABLE", "Only draft revisions can be published.");
+        }
         return rule(id);
     }
 
@@ -164,7 +184,11 @@ public class ShippingService {
         if (!"PUBLISHED".equals(current.status()) || !("RETIRED".equals(target)||"INVALIDATED".equals(target)))
             throw new BusinessConflictException("SHIPPING_RULE_TRANSITION", "This shipping-rule transition is not allowed.");
         Instant now=clock.instant(); String timeColumn="RETIRED".equals(target)?"retired_at":"invalidated_at";
-        jdbc.update("UPDATE shipping_rate_rule SET status=?, "+timeColumn+"=? WHERE public_id=? AND status='PUBLISHED'",target,Timestamp.from(now),id);
+        int updated = jdbc.update("UPDATE shipping_rate_rule SET status=?, "+timeColumn+"=? WHERE public_id=? AND status='PUBLISHED'",
+                target, utc(now), id);
+        if (updated != 1) {
+            throw new BusinessConflictException("SHIPPING_RULE_TRANSITION", "This shipping-rule transition is not allowed.");
+        }
         return rule(id);
     }
 
@@ -173,15 +197,31 @@ public class ShippingService {
           SELECT public_id,family_public_id,revision_number,status,origin_scope,origin_location_public_id,origin_branch_public_id,
             destination_province_code,destination_district_code,zone_code,fee_amount,priority,valid_from,valid_to
           FROM shipping_rate_rule WHERE public_id=?
-          """,(rs,row)->new RuleView(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getInt(3),rs.getString(4),rs.getString(5),
-             rs.getObject(6,UUID.class),rs.getObject(7,UUID.class),rs.getString(8),rs.getString(9),rs.getString(10),rs.getLong(11),rs.getInt(12),
-             rs.getTimestamp(13).toInstant(),rs.getTimestamp(14)==null?null:rs.getTimestamp(14).toInstant()),id);
+          """, ShippingService::mapRule, id);
         if(rows.isEmpty()) throw new IllegalArgumentException("Shipping rule not found"); return rows.getFirst();
+    }
+
+    private static RuleView mapRule(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+        return new RuleView(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getInt(3),rs.getString(4),rs.getString(5),
+                rs.getObject(6,UUID.class),rs.getObject(7,UUID.class),rs.getString(8),rs.getString(9),rs.getString(10),rs.getLong(11),
+                rs.getInt(12),instant(rs,13),instant(rs,14));
+    }
+
+    private static LocalDateTime utc(Instant value) {
+        return value == null ? null : LocalDateTime.ofInstant(value, ZoneOffset.UTC);
+    }
+
+    private static Instant instant(java.sql.ResultSet rs, int index) throws java.sql.SQLException {
+        LocalDateTime value = rs.getObject(index, LocalDateTime.class);
+        return value == null ? null : value.toInstant(ZoneOffset.UTC);
     }
 
     private void authorizeScope(SessionPrincipal actor,String scope,UUID locationId) {
         authorization.requirePermission(actor,PermissionCode.SHIPPING_RATE_MANAGE);
-        if("GLOBAL".equals(scope)) authorization.requirePermission(actor,PermissionCode.IDENTITY_MANAGE);
+        if("GLOBAL".equals(scope)) {
+            if (locationId != null) throw new InvalidRequestException("INVALID_SHIPPING_RULE", "Global shipping rules must not specify an origin location.");
+            authorization.requirePermission(actor,PermissionCode.IDENTITY_MANAGE);
+        }
         else if("LOCATION".equals(scope) && locationId!=null) authorization.requireLocationAccess(actor,locationId);
         else throw new AccessDeniedException("C1 administration supports exact Location or global origin only");
     }

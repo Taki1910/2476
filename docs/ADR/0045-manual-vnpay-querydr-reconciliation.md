@@ -54,15 +54,23 @@ provider-unavailable failure. Neither changes Payment or Order state.
 The workflow is three short local transactions around exactly one provider
 call: claim the actor/key/attempt command; call QueryDr with no database
 transaction open; persist verified evidence; then apply that saved evidence
-through `VerifiedPaymentResultService`. A local SQL Server `1205` or `1222`
+through `VerifiedPaymentResultService`. Complete the command from the attempt
+state under Order, Payment and Attempt locks, including when QueryDr returns an
+unresolved result and IPN has already committed a transition.
+A local SQL Server `1205` or `1222`
 during apply uses ADR-0044. Explicit exact retry with the same key reuses saved
 evidence and does not call VNPAY again. The server never automatically retries
-QueryDr.
+QueryDr. A SQL Server `1205` or `1222` while saving evidence permits one local
+reattempt of that write while the result is still available.
 
 Idempotency is scoped by actor and key. Same actor/key/attempt replays the saved
 result. Reusing that actor/key for another attempt returns
 `IDEMPOTENCY_KEY_CONFLICT`. A provider outage closes that command safely; a new
-explicit manual query uses a new key.
+explicit manual query uses a new key. A same-key request closes a command still in
+QUERYING after two minutes, using the existing provider-unavailable state and
+response. This window allows the bounded HTTP call and the evidence write to
+finish. Evidence arriving after closure is discarded; a new explicit manual
+query can use a new key without changing any Payment or Order state.
 
 A definitive result may make only a legal existing transition. In particular,
 QueryDr cannot reopen a cancelled/expired Order or restore released inventory.

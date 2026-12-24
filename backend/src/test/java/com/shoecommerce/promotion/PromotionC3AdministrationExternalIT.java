@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
@@ -19,8 +20,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.identity.AccountUserDetailsService;
+import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.platform.api.BusinessConflictException;
 import com.shoecommerce.platform.api.InvalidRequestException;
@@ -33,6 +38,9 @@ class PromotionC3AdministrationExternalIT {
     @Autowired PromotionService promotions;
     @Autowired JdbcTemplate jdbc;
     @Autowired AccountUserDetailsService users;
+    @Autowired AuthorizationPolicy authorization;
+    @Autowired AuditWriter audit;
+    @Autowired PlatformTransactionManager transactionManager;
 
     @Test void codeNormalizationFamilyImmutabilityAndVoucherValidation() {
         SessionPrincipal manager=manager();String identity="SAVE"+UUID.randomUUID().toString().substring(0,8).toUpperCase();
@@ -85,6 +93,50 @@ class PromotionC3AdministrationExternalIT {
         assertThat(outcomes.stream().filter(BusinessConflictException.class::isInstance).map(BusinessConflictException.class::cast).map(BusinessConflictException::code)).containsExactly("PROMOTION_PUBLICATION_CONFLICT");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM promotion WHERE family_public_id=? AND status='PUBLISHED'",Integer.class,r1.familyId())).isOne();
         assertThat(jdbc.queryForObject("SELECT status FROM promotion WHERE public_id=?",String.class,r1.id())).isEqualTo("RETIRED");
+    }
+
+    @Test void anEditThatLosesToPublicationCannotReplaceProductScopes() throws Exception {
+        SessionPrincipal manager = manager();
+        UUID original = UUID.randomUUID(), replacement = UUID.randomUUID();
+        for (UUID product : List.of(original, replacement)) {
+            jdbc.update("INSERT INTO catalog_product(public_id,name,entity_version,created_at) VALUES (?,?,0,?)",
+                    product, "Promotion race " + product, Timestamp.from(NOW));
+        }
+        var initial = promotions.create(manager, itemDraft(null, original));
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            JdbcTemplate delayedEdit = new JdbcTemplate(jdbc.getDataSource()) {
+                @Override
+                public <T> T queryForObject(String sql, Class<T> type, Object... arguments) {
+                    if (sql.startsWith("SELECT public_id FROM promotion_family WITH (UPDLOCK")) {
+                        try {
+                            executor.submit(() -> promotions.publish(manager, initial.id())).get(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException exception) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(exception);
+                        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException exception) {
+                            throw new AssertionError(exception);
+                        }
+                    }
+                    return super.queryForObject(sql, type, arguments);
+                }
+            };
+            PromotionService editor = new PromotionService(delayedEdit, authorization, audit, Clock.systemUTC());
+            assertCode(() -> new TransactionTemplate(transactionManager).execute(status ->
+                    editor.edit(manager, initial.id(), itemDraft(initial.familyId(), replacement))),
+                    "PROMOTION_REVISION_NOT_DRAFT");
+        }
+
+        assertThat(jdbc.queryForList("""
+                SELECT scope.product_public_id FROM promotion_product_scope scope
+                JOIN promotion p ON p.id=scope.promotion_id WHERE p.public_id=? AND p.status='PUBLISHED'
+                """, UUID.class, initial.id())).containsExactly(original);
+    }
+
+    private static PromotionService.Draft itemDraft(UUID family, UUID product) {
+        return new PromotionService.Draft(family, 1, "Concurrent item edit", "ITEM", "ITEM_FIXED", null,
+                100L, null, null, null, null, 10, NOW.minusSeconds(1), null, Set.of(product),
+                null, null, "AUTOMATIC", null, false);
     }
 
     @Test void concurrentEquivalentCodesPersistAtMostOneFamily() throws Exception {

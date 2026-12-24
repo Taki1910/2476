@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { api, ApiError, type ManagerInventoryBalance, type ManagerProductDetail, type ManagerVariantDetail } from '../api'
+import { ApiError, type ManagerInventoryBalance, type ManagerProductDetail, type ManagerVariantDetail } from '../api'
 import { errorCopy, formatDateTime, formatVnd } from '../format'
 import { statusLabel, t } from '../i18n'
 import { evidenceOptions, evidenceValueLabel, type ProductEvidence } from '../product-evidence'
@@ -69,7 +71,7 @@ async function saveIdentity() {
   if (!product.value || !identity.name.trim()) { error.value = t('Enter a product name.'); return }
   busy.value = 'identity'; error.value = ''; success.value = ''
   try {
-    const saved = await api.updateManagerProduct(product.value.id, {
+    const saved = await operationsApi.updateManagerProduct(product.value.id, {
       expectedEntityVersion: product.value.entityVersion, name: identity.name.trim(),
       category: identity.category.trim() || null, collection: identity.collection.trim() || null,
       heroImage: identity.heroImage.trim() || null, primaryImage: identity.primaryImage.trim() || null,
@@ -91,7 +93,7 @@ async function addVariant() {
   }
   busy.value = 'variant'; error.value = ''; success.value = ''
   try {
-    await api.createManagerVariant(productId.value, { sku: variantDraft.sku.trim(), size: variantDraft.size.trim(), color: variantDraft.color.trim(), barcode: variantDraft.barcode.trim() || null })
+    await operationsApi.createManagerVariant(productId.value, { sku: variantDraft.sku.trim(), size: variantDraft.size.trim(), color: variantDraft.color.trim(), barcode: variantDraft.barcode.trim() || null })
     Object.assign(variantDraft, { sku: '', size: '', color: '', barcode: '' })
     addingVariant.value = false; await load(); success.value = t('Draft variant created.')
   } catch (reason) {
@@ -106,7 +108,7 @@ async function saveBarcode(variant: ManagerVariantDetail) {
   if (!variant.barcodeEditable) return
   busy.value = `barcode:${variant.id}`; error.value = ''; success.value = ''
   try {
-    await api.updateManagerBarcode(variant.id, variant.entityVersion, barcodeDraft.value[variant.id]?.trim() || null)
+    await operationsApi.updateManagerBarcode(variant.id, variant.entityVersion, barcodeDraft.value[variant.id]?.trim() || null)
     await load(); success.value = t('Variant barcode saved.')
   } catch (reason) {
     if (reason instanceof ApiError && reason.code === 'CATALOG_BARCODE_ALREADY_EXISTS') error.value = t('This barcode is already assigned to another variant.')
@@ -119,8 +121,8 @@ async function saveBarcode(variant: ManagerVariantDetail) {
 async function load() {
   loading.value = true; error.value = ''; success.value = ''
   try {
-    setProduct(await api.managerProduct(productId.value))
-    balances.value = hasPermission('INVENTORY_VIEW') ? (await api.managerInventory(productId.value)).balances : []
+    setProduct(await operationsApi.managerProduct(productId.value))
+    balances.value = hasPermission('INVENTORY_VIEW') ? (await operationsApi.managerInventory(productId.value)).balances : []
   } catch (reason) { error.value = errorCopy(reason) }
   finally { loading.value = false }
 }
@@ -129,7 +131,7 @@ async function saveEvidence() {
   if (!product.value) return
   busy.value = 'evidence'; error.value = ''; success.value = ''
   try {
-    const saved = await api.replaceProductEvidence(product.value.id, product.value.entityVersion, { ...evidence.value })
+    const saved = await operationsApi.replaceProductEvidence(product.value.id, product.value.entityVersion, { ...evidence.value })
     product.value = { ...product.value, evidence: saved.evidence, entityVersion: saved.entityVersion }
     evidence.value = { ...emptyEvidence(), ...saved.evidence }
     success.value = t('Product evidence saved.')
@@ -144,14 +146,14 @@ async function savePrice(variant: ManagerVariantDetail) {
   const amount = Number(priceDraft.value[variant.id])
   if (!Number.isSafeInteger(amount) || amount <= 0) { error.value = t('Enter a positive whole VND amount.'); return }
   busy.value = `price:${variant.id}`; error.value = ''; success.value = ''
-  try { await api.setVariantPrice(variant.id, amount); await load(); success.value = t('Current price updated.') }
+  try { await operationsApi.setVariantPrice(variant.id, amount); await load(); success.value = t('Current price updated.') }
   catch (reason) { error.value = errorCopy(reason) }
   finally { busy.value = '' }
 }
 
 async function publish(variant: ManagerVariantDetail) {
   busy.value = `publish:${variant.id}`; error.value = ''; success.value = ''
-  try { await api.publishVariant(variant.id, variant.entityVersion); await load(); success.value = t('Variant published.') }
+  try { await operationsApi.publishVariant(variant.id, variant.entityVersion); await load(); success.value = t('Variant published.') }
   catch (reason) {
     if (reason instanceof ApiError && reason.code === 'CATALOG_PRICE_REQUIRED') error.value = t('Set a current price before publishing.')
     else if (reason instanceof ApiError && reason.code === 'CATALOG_ON_HAND_STOCK_REQUIRED') error.value = t('Positive on-hand stock is required before publishing.')
@@ -169,7 +171,7 @@ async function confirmRetire() {
   const variant = pendingRetire.value
   if (!variant) return
   busy.value = `retire:${variant.id}`; error.value = ''; success.value = ''
-  try { await api.retireVariant(variant.id, variant.entityVersion); closeRetire(); await load(); success.value = t('Variant retired. Existing orders and history were preserved.') }
+  try { await operationsApi.retireVariant(variant.id, variant.entityVersion); closeRetire(); await load(); success.value = t('Variant retired. Existing orders and history were preserved.') }
   catch (reason) {
     closeRetire()
     if (reason instanceof ApiError && reason.code === 'CATALOG_VARIANT_CHANGED') { await load(); error.value = t('This variant changed. Review the latest state and try again.') }
@@ -178,7 +180,7 @@ async function confirmRetire() {
 }
 async function restore(variant: ManagerVariantDetail) {
   busy.value = `restore:${variant.id}`; error.value = ''; success.value = ''
-  try { await api.restoreVariant(variant.id, variant.entityVersion); await load(); success.value = t('Variant restored to Draft. Review readiness before publishing again.') }
+  try { await operationsApi.restoreVariant(variant.id, variant.entityVersion); await load(); success.value = t('Variant restored to Draft. Review readiness before publishing again.') }
   catch (reason) {
     if (reason instanceof ApiError && reason.code === 'CATALOG_OPTION_ALREADY_EXISTS') error.value = t('Restore is blocked because an active variant now uses this color and EU size.')
     else if (reason instanceof ApiError && reason.code === 'CATALOG_VARIANT_CHANGED') { await load(); error.value = t('This variant changed. Review the latest state and try again.') }
@@ -215,7 +217,7 @@ async function receive() {
   busy.value = `receipt:${receivingBalance.value}`; error.value = ''; success.value = ''
   try {
     const result = await submitRetryableCommand(receiptCommand, fingerprint,
-      key => api.receiveManagerInventory(row.variantId, row.locationId, quantity, note, key))
+      key => operationsApi.receiveManagerInventory(row.variantId, row.locationId, quantity, note, key))
     receivingBalance.value = ''; await load(); success.value = t('Stock received. On hand is now {count}.').replace('{count}', String(result.afterOnHand))
   } catch (reason) { error.value = errorCopy(reason) }
   finally { busy.value = '' }
@@ -232,7 +234,7 @@ async function adjust() {
   busy.value = `inventory:${editingBalance.value}`; error.value = ''; success.value = ''
   try {
     await submitRetryableCommand(adjustmentCommand, fingerprint,
-      key => api.adjustManagerInventory(row.variantId, row.locationId, target, reason, row.balanceVersion, key))
+      key => operationsApi.adjustManagerInventory(row.variantId, row.locationId, target, reason, row.balanceVersion, key))
     editingBalance.value = ''; await load(); success.value = t('On-hand inventory adjusted.')
   } catch (reason) {
     if (reason instanceof ApiError && reason.code === 'INVENTORY_BALANCE_CHANGED') {

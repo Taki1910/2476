@@ -12,7 +12,7 @@ import jakarta.persistence.*;
         @UniqueConstraint(name = "UQ_inventory_stock_movement_key", columnNames = "operation_key")
 })
 public class StockMovement {
-    public enum Type { PICKUP_HANDOVER, DELIVERY_DISPATCH, CANCELLATION_RESTORE, POS_CASH_SALE, INVENTORY_ADJUSTMENT, RECEIVE, TRANSFER_OUT, TRANSFER_IN }
+    public enum Type { PICKUP_HANDOVER, DELIVERY_DISPATCH, CANCELLATION_RESTORE, POS_CASH_SALE, INVENTORY_ADJUSTMENT, RECEIVE, TRANSFER_OUT, TRANSFER_IN, RETURN_RESTOCK, EXCHANGE_ISSUE }
 
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(name = "public_id", nullable = false, unique = true) private UUID publicId;
@@ -23,6 +23,7 @@ public class StockMovement {
     @Column(name = "pos_register_public_id") private UUID registerId;
     @Column(name = "cashier_shift_public_id") private UUID shiftId;
     @Column(name = "transfer_public_id") private UUID transferId;
+    @Column(name = "return_request_public_id") private UUID returnRequestId;
     @Column(name = "variant_public_id", nullable = false) private UUID variantId;
     @Column(name = "location_public_id", nullable = false) private UUID locationId;
     @Column(name = "actor_account_public_id", nullable = false) private UUID actorId;
@@ -80,6 +81,44 @@ public class StockMovement {
         movement.quantity = quantity;
         movement.onHandDelta = -quantity;
         movement.reservedDelta = 0;
+        movement.occurredAt = now;
+        return movement;
+    }
+
+    public static StockMovement returnRestock(UUID returnId, UUID returnItemId, UUID orderId, UUID actorId,
+            InventoryBalance balance, long quantity, Instant now) {
+        if (returnId == null || returnItemId == null || orderId == null || actorId == null || balance == null
+                || quantity <= 0 || now == null) throw new IllegalArgumentException("Return stock movement is invalid");
+        StockMovement movement = new StockMovement();
+        movement.publicId = UUID.randomUUID();
+        movement.type = Type.RETURN_RESTOCK;
+        movement.operationKey = "RR:" + returnId + ":" + returnItemId;
+        movement.orderId = orderId;
+        movement.returnRequestId = returnId;
+        movement.actorId = actorId;
+        movement.variantId = balance.variant().publicId();
+        movement.locationId = balance.location().publicId();
+        movement.quantity = quantity;
+        movement.onHandDelta = quantity;
+        movement.occurredAt = now;
+        return movement;
+    }
+
+    static StockMovement exchangeIssue(UUID returnId, UUID returnItemId, UUID orderId, UUID actorId,
+            InventoryReservation hold, Instant now) {
+        StockMovement movement = new StockMovement();
+        movement.publicId = UUID.randomUUID();
+        movement.type = Type.EXCHANGE_ISSUE;
+        movement.operationKey = "EI:" + returnId + ":" + returnItemId;
+        movement.orderId = orderId;
+        movement.returnRequestId = returnId;
+        movement.reservationId = hold.publicId();
+        movement.actorId = actorId;
+        movement.variantId = hold.variant().publicId();
+        movement.locationId = hold.location().publicId();
+        movement.quantity = hold.quantity();
+        movement.onHandDelta = -hold.quantity();
+        movement.reservedDelta = -hold.quantity();
         movement.occurredAt = now;
         return movement;
     }

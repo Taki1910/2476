@@ -47,7 +47,30 @@ class CatalogDiscoveryTest {
         assertThat(CatalogDiscovery.interpret("dưới 1.5tr").maximumPrice()).isEqualTo(1_500_000L);
         assertThat(CatalogDiscovery.interpret("<= 1500000").maximumPrice()).isEqualTo(1_500_000L);
         assertThat(CatalogDiscovery.interpret("size 41").maximumPrice()).isNull();
+        assertThat(CatalogDiscovery.interpret("size 41").sizes()).containsExactly("41");
         assertThat(CatalogDiscovery.interpret("Court Classic 41").maximumPrice()).isNull();
+        assertThat(CatalogDiscovery.interpret("Court Classic 41").sizes()).containsExactly("41");
+    }
+
+    @Test
+    void filtersAndRanksByAvailableEuSizeWithoutBreakingSkuLookup() {
+        List<CatalogDiscovery.SearchDocument> corpus = List.of(
+                new CatalogDiscovery.SearchDocument(COURT, "Court Classic", "Court", "Court Originals",
+                        Set.of("White / Black"), Set.of("DEMO-CC-39", "DEMO-CC-41"),
+                        Set.of("CASUAL_DAILY"), Set.of("39", "40", "41"), 1_490_000, 3, 1),
+                new CatalogDiscovery.SearchDocument(RUNNER, "Urban Hiker", "Trail", "Trail Series",
+                        Set.of("Black / Olive"), Set.of("DEMO-UH-44"),
+                        Set.of("TRAIL_WALKING"), Set.of("40", "41", "44"), 1_890_000, 3, 11));
+
+        CatalogDiscovery.Outcome only44 = CatalogDiscovery.rank(CatalogDiscovery.interpret("44"), corpus);
+        assertThat(only44.resultIds()).containsExactly(RUNNER);
+
+        CatalogDiscovery.Outcome size41 = CatalogDiscovery.rank(CatalogDiscovery.interpret("size 41"), corpus);
+        assertThat(size41.resultIds()).containsExactly(COURT, RUNNER);
+
+        CatalogDiscovery.QueryIntent skuIntent = CatalogDiscovery.interpret("DEMO-CC-41");
+        assertThat(skuIntent.sku()).isEqualTo("demo-cc-41");
+        assertThat(skuIntent.sizes()).isEmpty();
     }
 
     @Test
@@ -181,6 +204,31 @@ class CatalogDiscoveryTest {
         }
         assertThat(CatalogDiscovery.rank(CatalogDiscovery.interpret("giày trắng metro runnr dưới 2 triệu"), corpus)
                 .suggestionIds()).containsExactly(RUNNER);
+    }
+
+    @Test
+    void matchesVietnameseWorkAliasesLargerEuSizesAndDiscountedPrices() {
+        UUID studio = UUID.fromString("00000000-0000-0000-0000-000000000008");
+        CatalogDiscovery.SearchDocument studioLow = new CatalogDiscovery.SearchDocument(
+                studio, "Studio Low", "Everyday", "Daily Essentials",
+                Set.of("White"), Set.of("DEMO-SL-40"), Set.of("CASUAL_DAILY"),
+                Set.of("39", "40", "47", "48"), 1_341_000, 3, 2);
+
+        CatalogDiscovery.Outcome workMatch = CatalogDiscovery.rank(
+                CatalogDiscovery.interpret("giày trắng đi làm"), List.of(studioLow));
+        assertThat(workMatch.resultIds()).containsExactly(studio);
+
+        CatalogDiscovery.Outcome officeMatch = CatalogDiscovery.rank(
+                CatalogDiscovery.interpret("văn phòng"), List.of(studioLow));
+        assertThat(officeMatch.resultIds()).containsExactly(studio);
+
+        CatalogDiscovery.QueryIntent size47 = CatalogDiscovery.interpret("size 47");
+        assertThat(size47.sizes()).containsExactly("47");
+        assertThat(CatalogDiscovery.rank(size47, List.of(studioLow)).resultIds()).containsExactly(studio);
+
+        CatalogDiscovery.Outcome under14 = CatalogDiscovery.rank(
+                CatalogDiscovery.interpret("dưới 1.4 triệu"), List.of(studioLow));
+        assertThat(under14.resultIds()).containsExactly(studio);
     }
 
     private static List<CatalogDiscovery.SearchDocument> searchCorpus() {

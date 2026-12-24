@@ -1,6 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3" role="img" aria-labelledby="title">
-  <title id="title">Product image unavailable</title>
-  <rect width="4" height="3" fill="#fffdf8"/>
-  <path d="M.5 2.35 1.6 1.25l.7.7.7-.8 1.5 1.2" fill="none" stroke="#bcb5a8" stroke-width=".08"/>
-  <circle cx="2.9" cy=".9" r=".22" fill="#bcb5a8"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" role="img" aria-labelledby="title">
+  <title id="title">No product image</title>
+  <rect width="400" height="300" fill="#f2eee5"/>
+  <rect x="24" y="24" width="352" height="252" fill="#fffdf8" stroke="#bcb5a8" stroke-width="1"/>
+  <g stroke="#bcb5a8" stroke-width="1">
+    <line x1="24" y1="72" x2="376" y2="72"/>
+    <line x1="24" y1="228" x2="376" y2="228"/>
+    <line x1="96" y1="24" x2="96" y2="276"/>
+    <line x1="304" y1="24" x2="304" y2="276"/>
+    <path d="M24 38V24h14M362 24h14v14M24 262v14h14M362 276h14v-14" fill="none"/>
+  </g>
+  <g fill="none" stroke="#625d55" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M116 196h168v14H116z" fill="#f2eee5" stroke="#625d55"/>
+    <path d="M124 196v-50l28 16 26-28 24 22 46 14c18 5 28 13 30 26z" fill="#fffdf8"/>
+    <line x1="176" y1="138" x2="196" y2="156"/>
+    <line x1="168" y1="148" x2="186" y2="164"/>
+    <line x1="124" y1="184" x2="278" y2="184" stroke="#bcb5a8" stroke-width="1.5"/>
+  </g>
+  <rect x="116" y="244" width="64" height="6" fill="#bcb5a8"/>
+  <rect x="190" y="244" width="32" height="6" fill="#625d55"/>
 </svg>

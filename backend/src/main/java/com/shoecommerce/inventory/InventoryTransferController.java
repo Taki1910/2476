@@ -57,6 +57,6 @@ class InventoryTransferController {
     }
 
     record CreateRequest(@NotNull UUID sourceLocationId, @NotNull UUID destinationLocationId,
-            @NotNull @Size(min = 1, max = 100) List<@Valid LineRequest> items) { }
+            @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid LineRequest> items) { }
     record LineRequest(@NotNull UUID variantId, @Positive long quantity) { }
 }

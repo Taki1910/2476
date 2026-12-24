@@ -52,7 +52,6 @@ public class PickupCancellationTransactionService {
     public Result cancel(SessionPrincipal actor, UUID orderId, String key) {
         // ponytail: reuse the per-actor command fence instead of adding a command-key table.
         accounts.findByPublicIdForUpdate(actor.publicId()).orElseThrow();
-        voids.requireMatchingReplayOrder(actor, orderId, key, false);
         CustomerOrder order = orders.findLockedByPublicId(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found"));
         CustomerOrder.PaymentFacts facts = order.paymentFacts();
@@ -103,7 +102,6 @@ public class PickupCancellationTransactionService {
     @Transactional
     public VoidService.Reservation retry(SessionPrincipal actor, UUID orderId, String key) {
         accounts.findByPublicIdForUpdate(actor.publicId()).orElseThrow();
-        voids.requireMatchingReplayOrder(actor, orderId, key, true);
         CustomerOrder order = orders.findLockedByPublicId(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found"));
         CustomerOrder.PaymentFacts facts = order.paymentFacts();

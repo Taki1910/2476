@@ -51,6 +51,13 @@ export function evidenceHighlights(evidence: ProductEvidence | null | undefined)
     .flatMap(value => value ? [evidenceValueLabel(value)] : []).slice(0, 2)
 }
 
+export function evidenceCardSpecs(evidence: ProductEvidence | null | undefined) {
+  if (!evidence) return []
+  const specs = [evidence.cutProfile, evidence.upperConstruction, evidence.primarySoleProfile]
+    .flatMap(value => value ? [evidenceValueLabel(value)] : [])
+  return specs.length >= 2 ? specs : evidenceHighlights(evidence)
+}
+
 export function evidenceRows(evidence: ProductEvidence | null | undefined): [string, string][] {
   if (!evidence) return []
   const values: [string, string | null][] = [

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Order, type PaymentInitiation } from './api'
-import { beginCheckout as beginCheckoutCommand, checkoutLocked, checkoutRecovery, CheckoutStorageError, clearCheckout, paymentDestination, readCheckout, recoverablePayment, submitCheckout } from './checkout'
+import { beginCheckout as beginCheckoutCommand, checkoutDefinitelyRejected, checkoutLocked, checkoutRecovery, CheckoutStorageError, clearCheckout, paymentDestination, readCheckout, recoverablePayment, submitCheckout, withCheckoutLock } from './checkout'
 import { addToCart, cart, setCartQuantity } from './cart'
 import { cartErrorCopy } from './format'
 import { session } from './session'
@@ -22,6 +22,31 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('durable checkout identity', () => {
+  it('prevents another tab from replacing an in-flight checkout with a different quote', async () => {
+    let locked = false
+    const lockName = 'shoe-commerce:checkout:owner'
+    vi.stubGlobal('navigator', { locks: { async request<T>(name: string, options: LockOptions, work: (lock: Lock | null) => Promise<T>) {
+      expect(name).toBe(lockName)
+      expect(options.ifAvailable).toBe(true)
+      if (locked) return work(null)
+      locked = true
+      try { return await work({ name, mode: 'exclusive' }) }
+      finally { locked = false }
+    } } })
+    let finish!: (result: Order) => void
+    const response = new Promise<Order>(resolve => { finish = resolve })
+    const send = vi.spyOn(api, 'cartCheckout').mockReturnValue(response)
+    const place = (quoteId: string) => withCheckoutLock('owner', () => submitCheckout(beginCheckout('owner', quoteId, items)))
+
+    const firstTab = place('quote-a')
+    const firstKey = readCheckout('owner')?.key
+    await expect(place('quote-b')).rejects.toMatchObject({ code: 'CHECKOUT_IN_ANOTHER_TAB' })
+    expect(readCheckout('owner')?.key).toBe(firstKey)
+    finish({ id: 'one-order' } as Order)
+    await expect(firstTab).resolves.toMatchObject({ id: 'one-order' })
+    expect(send).toHaveBeenCalledOnce()
+  })
+
   it('persists the complete canonical command before the API can run', async () => {
     const command = beginCheckout('owner', 'quote', items)
     const send = vi.spyOn(api, 'cartCheckout').mockImplementation(async (quoteId, demand, key) => {
@@ -43,6 +68,15 @@ describe('durable checkout identity', () => {
     await submitCheckout(restored)
     expect(send.mock.calls[0]).toEqual(send.mock.calls[1])
     expect(restored.rejected).toBe(false)
+  })
+  it('retains the original pickup payment choice across an ambiguous timeout and reload', async () => {
+    const send = vi.spyOn(api, 'cartCheckout').mockRejectedValueOnce(new Error('timeout')).mockResolvedValue({ id: 'same-order' } as Order)
+    const first = beginCheckoutCommand('owner', 'quote', items, fulfillment, 'PAY_AT_PICKUP')
+    await expect(submitCheckout(first)).rejects.toThrow('timeout')
+    const restored = beginCheckoutCommand('owner', 'quote', items, fulfillment, 'VNPAY')
+    await submitCheckout(restored)
+    expect(send.mock.calls[1]).toEqual(['quote', [...items].reverse(), first.key, fulfillment, 'PAY_AT_PICKUP'])
+    expect(send.mock.calls[0]).toEqual(send.mock.calls[1])
   })
   it('blocks cart mutation while a checkout result is unknown', () => {
     const item = { productId: 'p', productName: 'Runner', variantId: A, sku: 'A-42', size: '42', color: 'White', image: null, amount: 1490000, currency: 'VND' as const }
@@ -150,5 +184,20 @@ describe('localized line-specific failures', () => {
     expect(message).toContain(language === 'en' ? 'Reduce the quantity' : 'giảm số lượng')
     expect(message).not.toContain('raw SQL')
     expect(cartErrorCopy(new ApiError(409, 'VARIANT_UNAVAILABLE', 'raw SQL', B), lines)).toContain(language === 'en' ? 'choose another size' : 'chọn kích cỡ khác')
+  })
+
+  it('unlocks cart recovery on unenumerated synchronous 4xx rejections without hiding ambiguous errors', () => {
+    expect(checkoutDefinitelyRejected(new ApiError(400, 'ZERO_PAYABLE_NOT_SUPPORTED', 'zero'))).toBe(true)
+    expect(checkoutDefinitelyRejected(new ApiError(409, 'SHIPPING_DESTINATION_UNSUPPORTED', 'dest'))).toBe(true)
+    expect(checkoutDefinitelyRejected(new ApiError(400, 'VOUCHER_EXPIRED', 'expired'))).toBe(true)
+
+    expect(checkoutDefinitelyRejected(new ApiError(401, 'UNAUTHORIZED', 'auth'))).toBe(false)
+    expect(checkoutDefinitelyRejected(new ApiError(403, 'ACCESS_DENIED', 'forbidden'))).toBe(false)
+    expect(checkoutDefinitelyRejected(new ApiError(408, 'REQUEST_TIMEOUT', 'timeout'))).toBe(false)
+    expect(checkoutDefinitelyRejected(new ApiError(429, 'RATE_LIMITED', 'slow'))).toBe(false)
+    expect(checkoutDefinitelyRejected(new ApiError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'conflict'))).toBe(false)
+    expect(checkoutDefinitelyRejected(new ApiError(409, 'PRICE_QUOTE_CONSUMED', 'consumed'))).toBe(false)
+    expect(checkoutDefinitelyRejected(new ApiError(409, 'CART_QUOTE_CONSUMED', 'consumed'))).toBe(false)
+    expect(checkoutDefinitelyRejected(new ApiError(500, 'INTERNAL_ERROR', 'server'))).toBe(false)
   })
 })

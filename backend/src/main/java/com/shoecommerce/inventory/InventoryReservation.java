@@ -11,7 +11,8 @@ import jakarta.persistence.*;
 @Entity
 @Table(name = "inventory_reservation")
 public class InventoryReservation {
-    enum Status { ACTIVE, ADOPTED, RELEASED, CONSUMED, EXPIRED, COMMITTED, CANCELLED_RESTORED }
+    enum Status { ACTIVE, ADOPTED, RELEASED, CONSUMED, EXPIRED, COMMITTED, CANCELLED_RESTORED, EXCHANGE_HELD }
+    enum Purpose { CHECKOUT, EXCHANGE_HOLD }
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(name = "public_id", nullable = false, unique = true) private UUID publicId;
     @Column(name = "owner_account_public_id", nullable = false) private UUID ownerAccountPublicId;
@@ -19,6 +20,7 @@ public class InventoryReservation {
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "location_id") private Location location;
     @Column(nullable = false) private long quantity;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 24) private Status status;
+    @Enumerated(EnumType.STRING) @Column(nullable = false, length = 16) private Purpose purpose;
     @Version @Column(name = "entity_version", nullable = false) private long version;
     @Column(name = "created_at", nullable = false) private Instant createdAt;
     @Column(name = "adopted_at") private Instant adoptedAt;
@@ -40,6 +42,7 @@ public class InventoryReservation {
         reservation.location = location;
         reservation.quantity = quantity;
         reservation.status = Status.ACTIVE;
+        reservation.purpose = Purpose.CHECKOUT;
         reservation.createdAt = now;
         return reservation;
     }
@@ -50,6 +53,39 @@ public class InventoryReservation {
         InventoryReservation reservation = create(ownerAccountPublicId, variant, location, quantity, now);
         reservation.expiresAt = expiresAt;
         return reservation;
+    }
+
+    static InventoryReservation createPayAtPickup(UUID owner, ProductVariant variant, Location location,
+            long quantity, Instant now) {
+        return createCheckout(owner, variant, location, quantity, now, now.plus(24, java.time.temporal.ChronoUnit.HOURS));
+    }
+
+    static InventoryReservation createExchange(UUID owner, ProductVariant variant, Location location, long quantity,
+            Instant now, Instant expiresAt) {
+        InventoryReservation hold = createCheckout(owner, variant, location, quantity, now, expiresAt);
+        hold.purpose = Purpose.EXCHANGE_HOLD;
+        hold.status = Status.EXCHANGE_HELD;
+        return hold;
+    }
+
+    boolean checkout() { return purpose == Purpose.CHECKOUT; }
+    boolean exchangeHeld() { return purpose == Purpose.EXCHANGE_HOLD && status == Status.EXCHANGE_HELD; }
+
+    void releaseExchange(Instant now, boolean expired) {
+        if (!exchangeHeld() || (expired && !dueForExpiry(now))) throw new IllegalStateException("Exchange hold is not releasable");
+        if (expired) {
+            status = Status.EXPIRED;
+            expiredAt = now;
+        } else {
+            status = Status.RELEASED;
+            releasedAt = now;
+        }
+    }
+
+    void consumeExchange(Instant now) {
+        if (!exchangeHeld()) throw new IllegalStateException("Exchange hold is not issuable");
+        status = Status.CONSUMED;
+        consumedAt = now;
     }
 
     void release(Instant now) { if (status == Status.ACTIVE) { status = Status.RELEASED; releasedAt = now; } }

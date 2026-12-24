@@ -30,6 +30,7 @@ public class Payment {
     }
 
     UUID orderPublicId() { return order.paymentFacts().orderId(); }
+    UUID publicId() { return publicId; }
     UUID ownerAccountPublicId() { return order.paymentFacts().ownerAccountId(); }
     UUID locationPublicId() { return order.paymentFacts().locationId(); }
     String currency() { return currency; }

@@ -61,6 +61,39 @@ class VerticalSlice2CustomerCatalogExternalIT {
     @LocalServerPort int port;
 
     @Test
+    void publicBranchesOnlyShowEnabledSalesFloorsForPublishedVariants() throws Exception {
+        Fixture f = fixture("branch");
+        UUID branchId = jdbc.queryForObject("""
+                SELECT b.public_id FROM org_branch b JOIN org_location l ON l.branch_id = b.id
+                WHERE l.public_id = ?
+                """, UUID.class, f.location());
+        InventoryState before = inventory(f.availableVariant());
+        assertThat(storefront.branches(f.product(), f.availableVariant()))
+                .extracting(BranchAvailability::branchId).doesNotContain(branchId);
+        jdbc.update("UPDATE org_location SET show_branch_stock = 1 WHERE public_id = ?", f.location());
+        String path = "/api/v1/storefront/products/" + f.product() + "/variants/";
+        Browser guest = new Browser();
+        var response = guest.client.send(HttpRequest.newBuilder(uri(path + f.availableVariant() + "/branches"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(response.body()).contains(branchId.toString(), "09:00", "21:00")
+                .doesNotContain(f.location().toString(), "onHand", "reserved", "locationId", "quantity");
+        assertThat(storefront.branches(f.product(), f.availableVariant())).filteredOn(b -> b.branchId().equals(branchId))
+                .singleElement().satisfies(b -> assertThat(b.available()).isTrue());
+        assertThat(storefront.branches(f.product(), f.unavailableVariant())).filteredOn(b -> b.branchId().equals(branchId))
+                .singleElement().satisfies(b -> assertThat(b.available()).isFalse());
+        assertThat(guest.client.send(HttpRequest.newBuilder(uri(path + f.draftVariant() + "/branches"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(404);
+        assertThatThrownBy(() -> storefront.branches(UUID.randomUUID(), f.availableVariant()))
+                .isInstanceOf(ResourceNotFoundException.class);
+        jdbc.update("UPDATE org_location SET enabled = 0 WHERE public_id = ?", f.location());
+        assertThat(storefront.branches(f.product(), f.availableVariant()))
+                .extracting(BranchAvailability::branchId).doesNotContain(branchId);
+        assertThat(inventory(f.availableVariant())).isEqualTo(before);
+    }
+
+    @Test
     void browsesPublishedCatalogFromAvailabilityWithoutMutatingInventory() {
         Fixture fixture = fixture("browse");
         InventoryState before = inventory(fixture.availableVariant());
@@ -81,6 +114,23 @@ class VerticalSlice2CustomerCatalogExternalIT {
         assertThat(inventory(fixture.availableVariant())).isEqualTo(before);
         assertThatThrownBy(() -> storefront.detail(UUID.randomUUID()))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void stylingCandidatesAreTheFirstTwelveOtherSellableProducts() {
+        Fixture fixture = fixture("styling");
+        for (int index = 0; index < 13; index++) visibleProduct(fixture, "styling-" + index);
+
+        var expected = storefront.browse().stream()
+                .filter(product -> !product.id().equals(fixture.product()) && product.availableVariantCount() > 0)
+                .limit(12)
+                .map(product -> new StorefrontCatalogService.StylingCandidate(product.id(), product.name(),
+                        product.category(), product.fromAmount(),
+                        product.primaryImage() == null ? product.heroImage() : product.primaryImage()))
+                .toList();
+
+        assertThat(expected).hasSize(12);
+        assertThat(storefront.stylingCandidates(fixture.product())).containsExactlyElementsOf(expected);
     }
 
     @Test
@@ -291,6 +341,8 @@ class VerticalSlice2CustomerCatalogExternalIT {
         HttpResponse<String> quote = request(customer, "POST", "/api/v1/storefront/price-quotes", "{\"variantId\":\"" + fixture.availableVariant() + "\"}");
         assertThat(quote.statusCode()).isEqualTo(201);
         assertThat(quote.body()).contains("125000").contains("VND").contains("priceVersionId").contains("expiresAt");
+        assertThat(quote.headers().firstValue("Deprecation").orElseThrow()).matches("@[0-9]+");
+        assertThat(quote.headers().firstValue("Link")).contains("</api/v1/storefront/cart-quotes>; rel=\"successor-version\"");
         HttpResponse<String> invalidQuote = request(customer, "POST", "/api/v1/storefront/price-quotes", "{}");
         assertThat(invalidQuote.statusCode()).isEqualTo(400);
         assertThat(invalidQuote.body()).contains("VALIDATION_FAILED");

@@ -64,4 +64,21 @@ describe('safe frontend review fixes', () => {
     expect(source).toContain('await nextTick()')
     expect(source).toMatch(/await nextTick\(\)[\s\S]*showModal\(\)/)
   })
+  it('keeps mobile comparison unpinned on PDP, tablet cart summary after items, and support info in footer', async () => {
+    const fs = await import(/* @vite-ignore */ ['node', 'fs'].join(':'))
+    const stylesSource = fs.readFileSync(new URL('./styles.css', import.meta.url), 'utf8') as string
+    expect(stylesSource).toContain('.product-page ~ .product-comparison { position: static; box-shadow: none; }')
+    expect(stylesSource).toContain('.mobile-purchase-bar[hidden] { display: none !important; }')
+    expect(stylesSource).toContain('.public-price span:not(.product-promo-pill)')
+    expect(stylesSource).toContain('.saved-offer-list small')
+    expect(stylesSource).toMatch(/@media \(max-width: 1100px\) \{\s*\.cart-main \{ grid-row: 1; \}\s*\.cart-summary \{ grid-row: 2;/)
+    expect(appSource).toContain('class="site-footer-support"')
+  })
+
+  it('wraps product card price and size-availability row on desktop so promo prices stay inside narrow 4-column cards', async () => {
+    const fs = await import(/* @vite-ignore */ ['node', 'fs'].join(':'))
+    const stylesSource = fs.readFileSync(new URL('./styles.css', import.meta.url), 'utf8') as string
+    const baseRule = stylesSource.match(/\.product-card-copy > div \{[^}]+\}/)?.[0] ?? ''
+    expect(baseRule).toContain('flex-wrap: wrap')
+  })
 })

@@ -5,6 +5,8 @@ spring:
     url: ${SPRING_DATASOURCE_URL}
     username: ${SPRING_DATASOURCE_USERNAME}
     password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
   flyway:
     enabled: true
     baseline-on-migrate: false
@@ -25,11 +27,14 @@ spring:
   servlet:
     multipart:
       max-file-size: 5MB
-      max-request-size: 5MB
+      max-request-size: 6MB
       file-size-threshold: 5MB
 
 server:
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:none}
   tomcat:
+    remoteip:
+      internal-proxies: ${SERVER_TRUSTED_PROXY_IPS:127.0.0.1/32,::1/128}
     max-swallow-size: 6MB
   servlet:
     session:
@@ -73,6 +78,15 @@ merchandising:
     model: ${OPENAI_MODEL:gpt-6-luna}
     base-url: ${OPENAI_BASE_URL:https://api.openai.com}
     timeout: ${OPENAI_TIMEOUT:PT12S}
+
+styling:
+  ai:
+    enabled: ${STYLING_AI_ENABLED:false}
+    api-key: ${STYLING_AI_API_KEY:}
+    model: ${STYLING_AI_MODEL:deepseek-flash}
+    base-url: ${STYLING_AI_BASE_URL:https://api.deepseek.com}
+    timeout: ${STYLING_AI_TIMEOUT:PT10S}
+    deepseek-disable-thinking: ${STYLING_AI_DEEPSEEK_DISABLE_THINKING:false}
 
 logging:
   pattern:

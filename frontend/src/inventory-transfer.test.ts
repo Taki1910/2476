@@ -1,7 +1,7 @@
+import { operationsApi } from './operations-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api } from './api'
 import appSource from './App.vue?raw'
-import i18nSource from './i18n.ts?raw'
+import operationsUiSource from './operations-ui.ts?raw'
 import mainSource from './main.ts?raw'
 import viewSource from './views/InventoryTransfersView.vue?raw'
 
@@ -15,9 +15,9 @@ describe('inventory transfer workflow', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const command = { sourceLocationId: 'source-1', destinationLocationId: 'destination-1', items: [{ variantId: 'variant-1', quantity: 2 }] }
-    await api.createInventoryTransfer(command, 'create-key')
-    await api.dispatchInventoryTransfer('transfer/1', 'dispatch-key')
-    await api.receiveInventoryTransfer('transfer/1', 'receive-key')
+    await operationsApi.createInventoryTransfer(command, 'create-key')
+    await operationsApi.dispatchInventoryTransfer('transfer/1', 'dispatch-key')
+    await operationsApi.receiveInventoryTransfer('transfer/1', 'receive-key')
 
     const mutations = fetchMock.mock.calls.filter(call => call[0] !== '/api/v1/auth/csrf')
     expect(mutations.map(call => call[0])).toEqual([
@@ -44,7 +44,7 @@ describe('inventory transfer workflow', () => {
     expect(viewSource).toContain('formatDateTime(transfer.dispatchedAt)')
     expect(viewSource).toContain('formatDateTime(transfer.receivedAt)')
     expect(viewSource).toContain("'Dispatched / In transit'")
-    expect(i18nSource).toContain("'Dispatched / In transit': 'Đã xuất kho / Đang vận chuyển'")
+    expect(operationsUiSource).toContain("'Dispatched / In transit': 'Đã xuất kho / Đang vận chuyển'")
   })
 
 })

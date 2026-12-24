@@ -15,9 +15,10 @@ export async function submitManualReconciliation<T>(
     state.command = undefined
     return result
   } catch (error) {
-    const sameKeyRetry = error instanceof ApiError
-      && error.code === 'CONCURRENCY_RETRY_REQUIRED'
-      && error.retryable && error.reuseSameIdempotencyKey
+    const sameKeyRetry = error instanceof TypeError || (error instanceof ApiError && (
+      error.code === 'PAYMENT_RECONCILIATION_IN_PROGRESS'
+      || (error.code === 'CONCURRENCY_RETRY_REQUIRED' && error.retryable && error.reuseSameIdempotencyKey)
+    ))
     if (!sameKeyRetry) state.command = undefined
     throw error
   }

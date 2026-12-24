@@ -23,3 +23,15 @@ it('makes permitted staff destinations discoverable in one named operations menu
   expect(html).toContain('href="/operations/inventory/transfers"')
   expect(html).not.toContain('href="/operations/reports"')
 })
+
+it.each(['ORDER_CANCEL', 'PAYMENT_RECONCILE'])('shows refund operations without fulfillment for %s', async permission => {
+  session.account = { accountId: 'finance', login: 'finance', roles: [], permissions: [permission] }
+  setLocale('en')
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/', '/promotions', '/cart', '/operations/refunds']
+    .map(path => ({ path, component: { template: '<p>Work</p>' } })) })
+  await router.push('/operations/refunds')
+  await router.isReady()
+  const html = await renderToString(createSSRApp(App).use(router))
+  expect(html).toContain('href="/operations/refunds"')
+  expect(html).not.toContain('href="/operations/fulfillments"')
+})

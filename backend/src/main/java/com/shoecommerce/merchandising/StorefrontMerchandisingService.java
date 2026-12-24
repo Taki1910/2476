@@ -353,20 +353,26 @@ public class StorefrontMerchandisingService {
                     cta_target_public_id,cta_search_term,promotion_family_public_id,media_key
                 FROM storefront_section WHERE page_revision_id=? ORDER BY position
                 """, (rs, row) -> sectionRow(rs), header.id());
-        List<StoredSection> sections = rows.stream().map(this::section).toList();
-        return new RevisionState(header.publicId(), header.revisionNumber(), header.status(),
-                header.entityVersion(), header.publishedAt(), sections);
-    }
-
-    private StoredSection section(SectionRow row) {
-        List<UUID> productIds = jdbc.queryForList("""
-                SELECT product_public_id FROM storefront_collection_product
-                WHERE section_id=? ORDER BY position
-                """, UUID.class, row.id());
-        return new StoredSection(row.publicId(), row.position(), row.type(), row.enabled(), row.titleVi(),
+        Map<Long, List<UUID>> productIdsBySection = new HashMap<>();
+        if (!rows.isEmpty()) {
+            jdbc.query("""
+                    SELECT cp.section_id, cp.product_public_id
+                    FROM storefront_collection_product cp
+                    JOIN storefront_section s ON s.id = cp.section_id
+                    WHERE s.page_revision_id = ?
+                    ORDER BY cp.section_id, cp.position
+                    """, rs -> {
+                productIdsBySection.computeIfAbsent(rs.getLong(1), ignored -> new ArrayList<>())
+                        .add(rs.getObject(2, UUID.class));
+            }, header.id());
+        }
+        List<StoredSection> sections = rows.stream().map(row -> new StoredSection(
+                row.publicId(), row.position(), row.type(), row.enabled(), row.titleVi(),
                 row.titleEn(), row.supportingTextVi(), row.supportingTextEn(), row.ctaLabelVi(), row.ctaLabelEn(),
                 row.ctaKind(), row.ctaTargetPublicId(), row.ctaSearchTerm(), row.promotionFamilyId(), row.mediaKey(),
-                productIds);
+                List.copyOf(productIdsBySection.getOrDefault(row.id(), List.of())))).toList();
+        return new RevisionState(header.publicId(), header.revisionNumber(), header.status(),
+                header.entityVersion(), header.publishedAt(), sections);
     }
 
     private static SectionRow sectionRow(ResultSet rs) throws SQLException {
@@ -441,7 +447,8 @@ public class StorefrontMerchandisingService {
         AFTER_DARK("/products/after-dark.png"),
         DAILY_CANVAS("/products/daily-canvas.png"),
         COURT_HIGH("/products/court-high.png"),
-        PACE_KNIT("/products/pace-knit.png");
+        PACE_KNIT("/products/pace-knit.png"),
+        THREE_WAYS_HOME("/products/three-ways-home.jpg");
         private final String url;
         MediaKey(String url) { this.url = url; }
         public String url() { return url; }

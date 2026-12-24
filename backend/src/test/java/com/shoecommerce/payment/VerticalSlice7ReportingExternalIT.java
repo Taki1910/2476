@@ -181,6 +181,19 @@ class VerticalSlice7ReportingExternalIT {
         assertThat(inventory.movements()).extracting(ReportingService.MovementRow::type)
                 .contains("CANCELLATION_RESTORE", "POS_CASH_SALE");
         assertThat(inventory.movements()).allMatch(row -> TEST_NOW.equals(row.occurredAt()));
+        var first = reports.inventory(fixture.manager(), fixture.locationId(), null, 0, 1);
+        var second = reports.inventory(fixture.manager(), fixture.locationId(), null, 1, 1);
+        assertThat(inventory.pagination()).isNull();
+        assertThat(first.pagination().hasNext()).isTrue();
+        assertThat(first.rows()).containsExactly(inventory.rows().get(0));
+        assertThat(second.rows()).containsExactly(inventory.rows().get(1));
+        assertThat(first.lowStockCount()).isEqualTo(2L);
+        assertThat(second.lowStockCount()).isEqualTo(first.lowStockCount());
+        var exhaustedInventory = reports.inventory(fixture.manager(), fixture.locationId(), null, 999, 1);
+        assertThat(exhaustedInventory.rows()).isEmpty();
+        assertThat(exhaustedInventory.pagination().hasNext()).isFalse();
+        assertThat(exhaustedInventory.lowStockCount()).isEqualTo(first.lowStockCount());
+        assertThat(second.movements()).containsExactlyElementsOf(inventory.movements());
         assertThat(inventory.reservations()).anyMatch(row -> row.variantId().equals(fixture.variantA())
                 && "COMMITTED".equals(row.status()) && row.quantity() == 1);
 
@@ -293,6 +306,19 @@ class VerticalSlice7ReportingExternalIT {
                 uri("/api/v1/operations/reports/net-sales" + query)).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(allowed.statusCode()).isEqualTo(200);
         assertThat(allowed.body()).contains("\"posGross\":\"250000\"");
+        String inventoryPath = "/api/v1/operations/reports/inventory?locationId=" + branchA.locationId();
+        var original = manager.client.send(HttpRequest.newBuilder(uri(inventoryPath)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        var paged = manager.client.send(HttpRequest.newBuilder(uri(inventoryPath + "&size=1")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        var invalid = manager.client.send(HttpRequest.newBuilder(uri(inventoryPath + "&size=101")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(original.statusCode()).isEqualTo(200);
+        assertThat(original.body()).doesNotContain("\"pagination\"", "\"lowStockCount\"");
+        assertThat(paged.statusCode()).isEqualTo(200);
+        assertThat(paged.body()).contains("\"pagination\":{\"page\":0,\"size\":1,\"hasNext\":true}");
+        assertThat(invalid.statusCode()).isEqualTo(400);
+        assertThat(invalid.body()).contains("INVALID_REPORT_PAGE");
 
         Browser customer = login(branchA.customerLogin());
         HttpResponse<String> denied = customer.client.send(HttpRequest.newBuilder(
@@ -377,6 +403,29 @@ class VerticalSlice7ReportingExternalIT {
                 });
         assertThat(entries.entries()).filteredOn(ReportingService.ReconciliationEntry::exception)
                 .allMatch(row -> row.netEffect().equals("0"));
+
+        var paged = reports.reconciliation(fixture.manager(), REPORT_FROM.minusDays(120), REPORT_TO,
+                fixture.locationId(), 0, 2);
+        var exhausted = reports.reconciliation(fixture.manager(), REPORT_FROM, REPORT_TO,
+                fixture.locationId(), 999, 2);
+        assertThat(paged.entries()).containsExactlyElementsOf(entries.entries().subList(0, 2));
+        assertThat(paged.pagination().hasNext()).isTrue();
+        assertThat(exhausted.entries()).isEmpty();
+        assertThat(exhausted.pagination().hasNext()).isFalse();
+        assertThat(paged.exceptionCount()).isEqualTo(entries.exceptionCount()).isEqualTo(exhausted.exceptionCount());
+        assertThat(paged.exceptionAmount()).isEqualTo(entries.exceptionAmount()).isEqualTo(exhausted.exceptionAmount());
+
+        var expectedExceptions = entries.entries().stream().filter(ReportingService.ReconciliationEntry::exception).toList();
+        var exceptionPage = reports.reconciliation(fixture.manager(), REPORT_FROM, REPORT_TO,
+                fixture.locationId(), 0, 2, true);
+        var exhaustedExceptions = reports.reconciliation(fixture.manager(), REPORT_FROM, REPORT_TO,
+                fixture.locationId(), 999, 2, true);
+        assertThat(exceptionPage.entries()).containsExactlyElementsOf(expectedExceptions.subList(0, 2));
+        assertThat(exceptionPage.pagination().hasNext()).isTrue();
+        assertThat(exhaustedExceptions.entries()).isEmpty();
+        assertThat(exhaustedExceptions.pagination().hasNext()).isFalse();
+        assertThat(exceptionPage.exceptionCount()).isEqualTo(entries.exceptionCount()).isEqualTo(exhaustedExceptions.exceptionCount());
+        assertThat(exceptionPage.exceptionAmount()).isEqualTo(entries.exceptionAmount()).isEqualTo(exhaustedExceptions.exceptionAmount());
 
         cancellations.retry(fixture.manager(), released.orderId(), "cart-successful-retry");
         cancellations.retry(fixture.manager(), released.orderId(), "cart-successful-retry");

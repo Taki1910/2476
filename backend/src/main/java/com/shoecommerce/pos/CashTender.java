@@ -39,4 +39,5 @@ public class CashTender {
 
     UUID publicId() { return publicId; }
     long amount() { return amount.longValueExact(); }
+    UUID shiftId() { return shift.publicId(); }
 }

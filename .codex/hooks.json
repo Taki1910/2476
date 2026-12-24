@@ -6,10 +6,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f 'C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\hook.mjs' ] || node 'C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\hook.mjs'",
+            "command": "[ ! -f 'C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\impeccable' ] || 'C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\impeccable' hook",
             "timeout": 5,
             "statusMessage": "Checking UI changes",
-            "commandWindows": "if exist \"C:\\\\Users\\\\asus\\\\.agents\\\\skills\\\\impeccable\\\\scripts\\\\hook.mjs\" (node \"C:\\\\Users\\\\asus\\\\.agents\\\\skills\\\\impeccable\\\\scripts\\\\hook.mjs\" & exit /b)"
+            "commandWindows": "cmd /c if exist \"C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\impeccable.cmd\" \"C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\impeccable.cmd\" hook"
           }
         ]
       }
@@ -19,10 +19,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f 'C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\hook.mjs' ] || node 'C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\hook.mjs'",
+            "command": "[ ! -f 'C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\impeccable' ] || 'C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\impeccable' hook",
             "timeout": 30,
             "statusMessage": "Design deep pass",
-            "commandWindows": "if exist \"C:\\\\Users\\\\asus\\\\.agents\\\\skills\\\\impeccable\\\\scripts\\\\hook.mjs\" (node \"C:\\\\Users\\\\asus\\\\.agents\\\\skills\\\\impeccable\\\\scripts\\\\hook.mjs\" & exit /b)"
+            "commandWindows": "cmd /c if exist \"C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\impeccable.cmd\" \"C:\\Users\\asus\\.agents\\skills\\impeccable\\scripts\\impeccable.cmd\" hook"
           }
         ]
       }

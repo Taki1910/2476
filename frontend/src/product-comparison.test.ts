@@ -113,6 +113,41 @@ describe('comparison panel rendering', () => {
     expect(await render()).toContain('Choose at least two products to compare.')
   })
 
+  it('shows discounted sale prices when activePromotion is present', async () => {
+    setLocale('en')
+    toggleComparison('a'); toggleComparison('b')
+    vi.spyOn(api, 'product').mockImplementation(async id => id === 'a'
+      ? {
+          ...detail(id, 'Sale Shoe'),
+          pricing: { state: 'SINGLE', minimumAmount: 1450000, maximumAmount: 1450000, currency: 'VND' },
+          activePromotion: { name: 'Seasonal 100K', effectType: 'ITEM_FIXED', percentageValue: null, fixedAmount: 100000, discountedFromAmount: 1350000 },
+        }
+      : detail(id, 'Regular Shoe'))
+    const html = await render()
+    expect(html).toContain('1,350,000')
+    expect(html).toContain('1,450,000')
+    expect(html).toContain('class="product-promo-pill">-100,000\u00a0₫')
+  })
+
+  it('compares canonical discounted prices under Only show differences', async () => {
+    setLocale('en')
+    toggleComparison('a'); toggleComparison('b')
+    const promo = { name: 'Seasonal 100K', effectType: 'ITEM_FIXED', percentageValue: null, fixedAmount: 100000, discountedFromAmount: 1350000 }
+    vi.spyOn(api, 'product').mockImplementation(async id => ({
+      ...detail(id, `Shoe ${id}`),
+      pricing: { state: 'SINGLE', minimumAmount: 1450000, maximumAmount: 1450000, currency: 'VND' },
+      activePromotion: id === 'a' ? promo : null,
+    }))
+    await mount()
+    await click('Open comparison (2)')
+    const checkbox = find(root, item => item.tag === 'input' && item.props.type === 'checkbox')!
+    ;(checkbox.props['onUpdate:modelValue'] as (value: boolean) => void)(true)
+    await settle()
+    expect(content(root)).toContain('1,350,000')
+    expect(content(root)).toContain('1,450,000')
+    expect(content(root)).not.toContain('Public availability')
+  })
+
   it('loads selected products individually and renders comparison values and a mobile pair picker', async () => {
     setLocale('en')
     toggleComparison('a'); toggleComparison('b'); toggleComparison('c')
@@ -202,5 +237,23 @@ describe('comparison refresh', () => {
     expect(content(root)).toContain('Current a')
     expect(content(root)).not.toContain('Late a')
     expect(content(root)).not.toContain('Could not load this product.')
+  })
+
+  it('persists comparison IDs to sessionStorage and clears them on clearComparison', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    })
+    try {
+      expect(toggleComparison('a')).toBe('added')
+      expect(toggleComparison('b')).toBe('added')
+      expect(store.get('shoe-commerce:comparison')).toBe('["a","b"]')
+      clearComparison()
+      expect(store.has('shoe-commerce:comparison')).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

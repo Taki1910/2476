@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -17,14 +19,23 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.PermissionCode;
 import com.shoecommerce.identity.SessionPrincipal;
+import com.shoecommerce.payment.RefundReconciliationService;
 import com.shoecommerce.platform.api.InvalidRequestException;
 
 @Service
 public class ReportingService {
     static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final String REVERSAL_EXCEPTIONS = """
+            SELECT e.category, e.reference_id, e.order_public_id, e.status, e.amount, e.occurred_at
+            FROM report_reversal_exception e
+            WHERE e.occurred_at >= ? AND e.occurred_at < ? AND e.responsible_branch_public_id = ?
+                AND EXISTS (SELECT 1 FROM commerce_order_item i WHERE i.order_id = e.order_id AND i.location_public_id = ?)
+                AND (e.wait_for_grace = 0 OR e.occurred_at <= ?)
+            """;
 
     private final JdbcTemplate jdbc;
     private final AuthorizationPolicy authorization;
@@ -59,7 +70,9 @@ public class ReportingService {
     public NetSalesReport netSales(SessionPrincipal actor, LocalDate fromDate, LocalDate toDate, UUID locationId) {
         Context context = context(actor, fromDate, toDate, locationId);
         return jdbc.queryForObject("""
-                WITH recognized AS (
+                WITH reversal_exceptions AS (
+                """ + REVERSAL_EXCEPTIONS + """
+                ), recognized AS (
                     SELECT orders.id, orders.merchandise_amount, orders.merchandise_discount_amount,
                            orders.shipping_fee_amount, orders.shipping_discount_amount, attempts.amount, 'ONLINE' AS source
                     FROM payment_attempt attempts JOIN payment payments ON payments.id=attempts.payment_id
@@ -68,7 +81,7 @@ public class ReportingService {
                       AND orders.responsible_branch_public_id=? AND EXISTS(SELECT 1 FROM commerce_order_item i WHERE i.order_id=orders.id AND i.location_public_id=?)
                     UNION ALL
                     SELECT orders.id,orders.merchandise_amount,orders.merchandise_discount_amount,
-                           orders.shipping_fee_amount,orders.shipping_discount_amount,tenders.amount,'POS'
+                           orders.shipping_fee_amount,orders.shipping_discount_amount,tenders.amount,orders.channel
                     FROM cash_tender tenders JOIN commerce_order orders ON orders.id=tenders.order_id
                     WHERE tenders.created_at>=? AND tenders.created_at<?
                       AND orders.responsible_branch_public_id=? AND EXISTS(SELECT 1 FROM commerce_order_item i WHERE i.order_id=orders.id AND i.location_public_id=?)
@@ -93,7 +106,7 @@ public class ReportingService {
                            COALESCE(SUM(CASE WHEN v.calculation_version='SNAPSHOT_V2' AND a.component_type='ORDER_ITEM' THEN a.amount ELSE 0 END),0) AS merchandise_voids,
                            COALESCE(SUM(CASE WHEN v.calculation_version='SNAPSHOT_V2' AND a.component_type='SHIPPING' THEN a.amount ELSE 0 END),0) AS shipping_voids,
                            COALESCE(SUM(CASE WHEN v.calculation_version='LEGACY_V1' THEN a.amount ELSE 0 END),0) AS legacy_voids
-                    FROM payment_void_allocation a JOIN payment_void_attempt v ON v.id=a.void_attempt_id
+                    FROM payment_reversal_component_effect a JOIN payment_void_attempt v ON v.id=a.void_attempt_id
                     JOIN payment_void_operation op ON op.id=a.void_operation_id
                     JOIN commerce_order orders ON orders.public_id=op.order_public_id
                     WHERE a.status='SUCCEEDED' AND a.resolved_at>=? AND a.resolved_at<?
@@ -104,14 +117,7 @@ public class ReportingService {
                     WHERE a.status='REVIEW_REQUIRED' AND a.resolved_at>=? AND a.resolved_at<?
                       AND orders.responsible_branch_public_id=? AND EXISTS(SELECT 1 FROM commerce_order_item i WHERE i.order_id=orders.id AND i.location_public_id=?)
                     UNION ALL
-                    SELECT op.requested_amount FROM payment_void_operation op JOIN commerce_order orders ON orders.public_id=op.order_public_id
-                    WHERE op.status IN ('UNKNOWN','REVIEW_REQUIRED') AND op.resolved_at>=? AND op.resolved_at<?
-                      AND orders.responsible_branch_public_id=? AND EXISTS(SELECT 1 FROM commerce_order_item i WHERE i.order_id=orders.id AND i.location_public_id=?)
-                    UNION ALL
-                    SELECT a.amount FROM payment_void_allocation a JOIN payment_void_operation op ON op.id=a.void_operation_id
-                    JOIN commerce_order orders ON orders.public_id=op.order_public_id
-                    WHERE a.status='RELEASED' AND a.resolved_at>=? AND a.resolved_at<?
-                      AND orders.responsible_branch_public_id=? AND EXISTS(SELECT 1 FROM commerce_order_item i WHERE i.order_id=orders.id AND i.location_public_id=?)
+                    SELECT amount FROM reversal_exceptions
                 )
                 SELECT c.*,d.*,v.amount AS successful_voids,v.merchandise_voids,v.shipping_voids,v.legacy_voids,
                        c.gross_sales-v.amount AS net_sales,
@@ -124,7 +130,7 @@ public class ReportingService {
                         money(rs,"merchandise_gross"),money(rs,"item_discount"),money(rs,"order_discount"),
                         money(rs,"voucher_discount"),money(rs,"merchandise_net"),money(rs,"shipping_gross"),
                         money(rs,"shipping_discount"),money(rs,"shipping_net"),money(rs,"merchandise_voids"),
-                        money(rs,"shipping_voids"),money(rs,"legacy_voids")),expand(intervalArguments(context),6));
+                        money(rs,"shipping_voids"),money(rs,"legacy_voids")),scopedReversalArguments(context, 4));
     }
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ProductSalesReport productSales(SessionPrincipal actor, LocalDate fromDate, LocalDate toDate, UUID locationId) {
@@ -150,7 +156,8 @@ public class ReportingService {
                       AND orders.responsible_branch_public_id=? AND items.location_public_id=?
                     UNION ALL
                     SELECT items.variant_public_id,items.sku_snapshot,items.size_snapshot,
-                           0,items.unit_price_amount*items.quantity,0,
+                           CASE WHEN orders.channel='ONLINE' THEN items.unit_price_amount*items.quantity ELSE 0 END,
+                           CASE WHEN orders.channel='POS' THEN items.unit_price_amount*items.quantity ELSE 0 END,0,
                            COALESCE(d.item_discount,0),COALESCE(d.order_discount,0),COALESCE(d.voucher_discount,0)
                     FROM cash_tender tenders JOIN commerce_order orders ON orders.id=tenders.order_id
                     JOIN commerce_order_item items ON items.order_id=orders.id
@@ -159,7 +166,7 @@ public class ReportingService {
                       AND orders.responsible_branch_public_id=? AND items.location_public_id=?
                     UNION ALL
                     SELECT items.variant_public_id,items.sku_snapshot,items.size_snapshot,0,0,a.amount,0,0,0
-                    FROM payment_void_allocation a JOIN payment_void_attempt v ON v.id=a.void_attempt_id
+                    FROM payment_reversal_component_effect a JOIN payment_void_attempt v ON v.id=a.void_attempt_id
                     JOIN commerce_order_item items ON items.public_id=a.component_public_id
                     JOIN commerce_order orders ON orders.id=items.order_id
                     WHERE a.status='SUCCEEDED' AND a.component_type='ORDER_ITEM' AND v.calculation_version='SNAPSHOT_V2'
@@ -181,7 +188,7 @@ public class ReportingService {
                         money(rs,"item_discount"),money(rs,"order_discount"),money(rs,"voucher_discount"),money(rs,"merchandise_net")),
                 expand(intervalArguments(context),3));
         String legacy = jdbc.queryForObject("""
-                SELECT COALESCE(SUM(a.amount),0) FROM payment_void_allocation a
+                SELECT COALESCE(SUM(a.amount),0) FROM payment_reversal_component_effect a
                 JOIN payment_void_attempt v ON v.id=a.void_attempt_id
                 JOIN payment_void_operation op ON op.id=a.void_operation_id
                 JOIN commerce_order orders ON orders.public_id=op.order_public_id
@@ -197,11 +204,17 @@ public class ReportingService {
     }
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public InventoryReport inventory(SessionPrincipal actor, UUID locationId, String sku) {
+        return inventory(actor, locationId, sku, null, null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public InventoryReport inventory(SessionPrincipal actor, UUID locationId, String sku, Integer page, Integer size) {
         Context context = context(actor, null, null, locationId);
         String normalizedSku = normalizeSku(sku);
         String filter = normalizedSku == null ? "" : " AND variants.sku = ?";
         Object[] locationArguments = normalizedSku == null ? new Object[] { locationId } : new Object[] { locationId, normalizedSku };
-        List<InventoryRow> rows = jdbc.query("""
+        DetailPage paging = DetailPage.optional(page, size);
+        String balanceEvidence = """
                 SELECT variants.public_id AS variant_id, products.name AS product_name, variants.sku,
                        variants.size, balances.on_hand, balances.reserved,
                        balances.on_hand - balances.reserved AS available, balances.updated_at
@@ -209,12 +222,12 @@ public class ReportingService {
                 JOIN catalog_product_variant variants ON variants.id = balances.variant_id
                 JOIN catalog_product products ON products.id = variants.product_id
                 JOIN org_location locations ON locations.id = balances.location_id
-                WHERE locations.public_id = ? """ + filter + """
-                ORDER BY variants.sku, variants.size, variants.public_id
-                """, (rs, row) -> new InventoryRow(rs.getObject("variant_id", UUID.class),
-                        rs.getString("product_name"), rs.getString("sku"), rs.getString("size"),
-                        rs.getLong("on_hand"), rs.getLong("reserved"), rs.getLong("available"),
-                        instant(rs, "updated_at")), locationArguments);
+                WHERE locations.public_id = ?
+                """ + filter;
+        BalancePage balances = paging == null
+                ? new BalancePage(jdbc.query(balanceEvidence + " ORDER BY variants.sku, variants.size, variants.public_id",
+                        (rs, row) -> inventoryRow(rs), locationArguments), false, null)
+                : inventoryBalancePage(balanceEvidence, locationArguments, paging);
         List<MovementRow> movements = jdbc.query("""
                 SELECT TOP (100) movements.public_id, movements.order_public_id, movements.variant_public_id,
                        variants.sku, movements.operation_type, movements.on_hand_delta,
@@ -234,20 +247,69 @@ public class ReportingService {
                 FROM inventory_reservation reservations
                 JOIN catalog_product_variant variants ON variants.id = reservations.variant_id
                 JOIN org_location locations ON locations.id = reservations.location_id
-                WHERE locations.public_id = ? AND reservations.status IN ('ACTIVE', 'ADOPTED', 'COMMITTED') """ + filter + """
+                WHERE locations.public_id = ? AND reservations.status IN ('ACTIVE', 'ADOPTED', 'COMMITTED', 'EXCHANGE_HELD') """ + filter + """
                 ORDER BY variants.sku, reservations.created_at, reservations.public_id
-                """, (rs, row) -> new ReservationRow(rs.getObject("public_id", UUID.class),
+                """ + DetailPage.sql(paging), (rs, row) -> new ReservationRow(rs.getObject("public_id", UUID.class),
                         rs.getObject("variant_id", UUID.class), rs.getString("sku"), rs.getLong("quantity"),
                         rs.getString("status"), instant(rs, "created_at"),
-                        nullableInstant(rs, "expires_at")), locationArguments);
-        return new InventoryReport(context, normalizedSku, rows, movements, reservations);
+                        nullableInstant(rs, "expires_at")), DetailPage.arguments(paging, locationArguments));
+        if (paging == null) return new InventoryReport(context, normalizedSku, balances.rows(), movements,
+                reservations, null, null);
+        return new InventoryReport(context, normalizedSku, balances.rows(), movements, paging.trim(reservations),
+                paging.info(balances.hasNext() || reservations.size() > paging.size()), balances.lowStockCount());
+    }
+
+    private BalancePage inventoryBalancePage(String evidence, Object[] arguments, DetailPage paging) {
+        return jdbc.query("WITH balances AS (" + evidence + """
+                ), ranked AS (
+                    SELECT balances.*,
+                        ROW_NUMBER() OVER (ORDER BY sku, size, variant_id) AS position,
+                        COUNT_BIG(*) OVER () AS row_count,
+                        COUNT_BIG(CASE WHEN available <= 2 THEN 1 END) OVER () AS low_stock_count
+                    FROM balances
+                )
+                SELECT * FROM ranked
+                WHERE (position > ? AND position <= ?) OR (position = 1 AND row_count <= ?)
+                ORDER BY position
+                """, rs -> {
+            if (!rs.next()) return new BalancePage(List.of(), false, 0L);
+            long lowStockCount = rs.getLong("low_stock_count");
+            boolean hasNext = rs.getLong("row_count") > paging.end();
+            List<InventoryRow> rows = new ArrayList<>();
+            do {
+                if (rs.getLong("position") > paging.offset()) rows.add(inventoryRow(rs));
+            } while (rs.next());
+            return new BalancePage(List.copyOf(rows), hasNext, lowStockCount);
+        }, paging.bounds(arguments));
+    }
+
+    private static InventoryRow inventoryRow(ResultSet rs) throws SQLException {
+        return new InventoryRow(rs.getObject("variant_id", UUID.class),
+                rs.getString("product_name"), rs.getString("sku"), rs.getString("size"),
+                rs.getLong("on_hand"), rs.getLong("reserved"), rs.getLong("available"), instant(rs, "updated_at"));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ReconciliationReport reconciliation(SessionPrincipal actor, LocalDate fromDate, LocalDate toDate, UUID locationId) {
+        return reconciliation(actor, fromDate, toDate, locationId, null, null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReconciliationReport reconciliation(SessionPrincipal actor, LocalDate fromDate, LocalDate toDate,
+            UUID locationId, Integer page, Integer size) {
+        return reconciliation(actor, fromDate, toDate, locationId, page, size, false);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReconciliationReport reconciliation(SessionPrincipal actor, LocalDate fromDate, LocalDate toDate,
+            UUID locationId, Integer page, Integer size, boolean exceptionsOnly) {
         Context context = context(actor, fromDate, toDate, locationId);
-        List<ReconciliationEntry> entries = jdbc.query("""
-                WITH entries AS (
+        DetailPage paging = DetailPage.optional(exceptionsOnly && page == null ? Integer.valueOf(0) : page, size);
+        Object[] arguments = scopedReversalArguments(context, 4);
+        String evidence = """
+                WITH reversal_exceptions AS (
+                """ + REVERSAL_EXCEPTIONS + """
+                ), entries AS (
                     SELECT 'ONLINE_CAPTURE' AS category, attempts.public_id AS reference_id,
                            orders.public_id AS order_id, 'SUCCEEDED' AS status, attempts.amount,
                            attempts.amount AS net_effect, attempts.resolved_at AS occurred_at, CAST(0 AS BIT) AS exception
@@ -258,7 +320,8 @@ public class ReportingService {
                       AND orders.responsible_branch_public_id = ? AND EXISTS (SELECT 1 FROM commerce_order_item scope_items
                           WHERE scope_items.order_id = orders.id AND scope_items.location_public_id = ?)
                     UNION ALL
-                    SELECT 'POS_CASH', tenders.public_id, orders.public_id, 'ACCEPTED', tenders.amount,
+                    SELECT CASE orders.channel WHEN 'ONLINE' THEN 'ONLINE_CASH' ELSE 'POS_CASH' END,
+                           tenders.public_id, orders.public_id, 'ACCEPTED', tenders.amount,
                            tenders.amount, tenders.created_at, CAST(0 AS BIT)
                     FROM cash_tender tenders
                     JOIN commerce_order orders ON orders.id = tenders.order_id
@@ -266,18 +329,21 @@ public class ReportingService {
                       AND orders.responsible_branch_public_id = ? AND EXISTS (SELECT 1 FROM commerce_order_item scope_items
                           WHERE scope_items.order_id = orders.id AND scope_items.location_public_id = ?)
                     UNION ALL
-                    SELECT CASE WHEN attempts.calculation_version='LEGACY_V1' THEN 'VOID_LEGACY'
-                                WHEN allocations.component_type='SHIPPING' THEN 'VOID_SHIPPING' ELSE 'VOID' END,
-                           allocations.public_id, orders.public_id, 'SUCCEEDED', allocations.amount,
-                           -allocations.amount, allocations.resolved_at, CAST(0 AS BIT)
-                    FROM payment_void_allocation allocations
+                    SELECT classification.category, allocations.reference_id, orders.public_id, 'SUCCEEDED',
+                           SUM(allocations.amount), -SUM(allocations.amount), allocations.resolved_at, CAST(0 AS BIT)
+                    FROM payment_reversal_component_effect allocations
                     JOIN payment_void_attempt attempts ON attempts.id=allocations.void_attempt_id
                     JOIN payment_void_operation operations ON operations.id=allocations.void_operation_id
                     JOIN commerce_order orders ON orders.public_id=operations.order_public_id
+                    CROSS APPLY (VALUES (CASE WHEN allocations.is_correction = 1 THEN 'REVERSAL_CORRECTION'
+                        WHEN operations.operation_kind='REFUND' THEN 'REFUND'
+                        WHEN attempts.calculation_version='LEGACY_V1' THEN 'VOID_LEGACY'
+                        WHEN allocations.component_type='SHIPPING' THEN 'VOID_SHIPPING' ELSE 'VOID' END)) classification(category)
                     WHERE allocations.status = 'SUCCEEDED'
                       AND allocations.resolved_at >= ? AND allocations.resolved_at < ?
                       AND orders.responsible_branch_public_id = ? AND EXISTS(SELECT 1 FROM commerce_order_item items
                           WHERE items.order_id=orders.id AND items.location_public_id=?)
+                    GROUP BY classification.category, allocations.reference_id, orders.public_id, allocations.resolved_at
                     UNION ALL
                     SELECT 'PAYMENT_REVIEW', attempts.public_id, orders.public_id, 'REVIEW_REQUIRED', attempts.amount,
                            CAST(0 AS DECIMAL(38,0)), attempts.resolved_at, CAST(1 AS BIT)
@@ -288,48 +354,72 @@ public class ReportingService {
                       AND orders.responsible_branch_public_id = ? AND EXISTS (SELECT 1 FROM commerce_order_item scope_items
                           WHERE scope_items.order_id = orders.id AND scope_items.location_public_id = ?)
                     UNION ALL
-                    SELECT 'VOID_RECONCILIATION', operations.public_id, orders.public_id, operations.status,
-                            operations.requested_amount, CAST(0 AS DECIMAL(38,0)), operations.resolved_at, CAST(1 AS BIT)
-                    FROM payment_void_operation operations
-                    JOIN commerce_order orders ON orders.public_id = operations.order_public_id
-                    WHERE operations.status IN ('UNKNOWN', 'REVIEW_REQUIRED')
-                      AND operations.resolved_at >= ? AND operations.resolved_at < ?
-                      AND orders.responsible_branch_public_id = ? AND EXISTS (SELECT 1 FROM commerce_order_item scope_items
-                          WHERE scope_items.order_id = orders.id AND scope_items.location_public_id = ?)
-                    UNION ALL
-                    SELECT 'VOID_RECONCILIATION', allocations.public_id, orders.public_id, 'RELEASED',
-                           allocations.amount, CAST(0 AS DECIMAL(38,0)), allocations.resolved_at, CAST(1 AS BIT)
-                    FROM payment_void_allocation allocations
-                    JOIN payment_void_operation operations ON operations.id=allocations.void_operation_id
-                    JOIN commerce_order orders ON orders.public_id=operations.order_public_id
-                    WHERE allocations.status = 'RELEASED'
-                      AND allocations.resolved_at >= ? AND allocations.resolved_at < ?
-                      AND orders.responsible_branch_public_id = ? AND EXISTS(SELECT 1 FROM commerce_order_item items
-                          WHERE items.order_id=orders.id AND items.location_public_id=?)
+                    SELECT category, reference_id, order_public_id, status, amount,
+                           CAST(0 AS DECIMAL(38,0)), occurred_at, CAST(1 AS BIT)
+                    FROM reversal_exceptions
                 )
+                """;
+        if (paging != null) return reconciliationPage(context, evidence, arguments, paging, exceptionsOnly);
+        List<ReconciliationEntry> entries = jdbc.query(evidence + """
                 SELECT category, reference_id, order_id, status, amount, net_effect, occurred_at, exception
                 FROM entries ORDER BY occurred_at DESC, reference_id
-                """, (rs, row) -> new ReconciliationEntry(rs.getString("category"),
-                        rs.getObject("reference_id", UUID.class), rs.getObject("order_id", UUID.class),
-                        rs.getString("status"), money(rs, "amount"), money(rs, "net_effect"),
-                        instant(rs, "occurred_at"), rs.getBoolean("exception")),
-                expand(intervalArguments(context), 6));
+                """, ReportingService::reconciliationEntry, arguments);
         BigDecimal exceptionAmount = entries.stream().filter(ReconciliationEntry::exception)
                 .map(entry -> new BigDecimal(entry.amount())).reduce(BigDecimal.ZERO, BigDecimal::add);
         long exceptionCount = entries.stream().filter(ReconciliationEntry::exception).count();
-        return new ReconciliationReport(context, entries, exceptionAmount.toPlainString(), exceptionCount, "VND");
+        return new ReconciliationReport(context, entries, exceptionAmount.toPlainString(), exceptionCount, "VND", null);
+    }
+
+    private ReconciliationReport reconciliationPage(Context context, String evidence, Object[] arguments,
+            DetailPage paging, boolean exceptionsOnly) {
+        String filter = exceptionsOnly ? " WHERE exception = 1" : "";
+
+        // An out-of-range page still reads one row for the totals, without exposing that row as an entry.
+        return jdbc.query(evidence + """
+                , ranked AS (
+                    SELECT entries.*,
+                        ROW_NUMBER() OVER (ORDER BY occurred_at DESC, reference_id, category) AS position,
+                        COUNT_BIG(*) OVER () AS entry_count,
+                        COUNT_BIG(CASE WHEN exception = 1 THEN 1 END) OVER () AS exception_count,
+                        SUM(CASE WHEN exception = 1 THEN amount ELSE 0 END) OVER () AS exception_amount
+                    FROM entries
+                """ + filter + """
+                )
+                SELECT * FROM ranked
+                WHERE (position > ? AND position <= ?) OR (position = 1 AND entry_count <= ?)
+                ORDER BY position
+                """, rs -> {
+            if (!rs.next()) {
+                return new ReconciliationReport(context, List.of(), "0", 0, "VND", paging.info(false));
+            }
+            String exceptionAmount = money(rs, "exception_amount");
+            long exceptionCount = rs.getLong("exception_count");
+            boolean hasNext = rs.getLong("entry_count") > paging.end();
+            List<ReconciliationEntry> rows = new ArrayList<>();
+            do {
+                if (rs.getLong("position") > paging.offset()) rows.add(reconciliationEntry(rs, 0));
+            } while (rs.next());
+            return new ReconciliationReport(context, List.copyOf(rows), exceptionAmount, exceptionCount,
+                    "VND", paging.info(hasNext));
+        }, paging.bounds(arguments));
+    }
+
+    private static ReconciliationEntry reconciliationEntry(ResultSet rs, int row) throws SQLException {
+        return new ReconciliationEntry(rs.getString("category"), rs.getObject("reference_id", UUID.class),
+                rs.getObject("order_id", UUID.class), rs.getString("status"), money(rs, "amount"),
+                money(rs, "net_effect"), instant(rs, "occurred_at"), rs.getBoolean("exception"));
     }
 
     private Context context(SessionPrincipal actor, LocalDate fromDate, LocalDate toDate, UUID locationId) {
         authorization.requirePermission(actor, PermissionCode.REPORT_VIEW);
         if (locationId == null) throw new InvalidRequestException("REPORT_LOCATION_REQUIRED", "Location is required.");
         authorization.requireLocationAccess(actor, locationId);
-        LocationScope scope = jdbc.queryForObject("""
+        LocationScope scope = jdbc.query("""
                 SELECT branches.public_id AS branch_id, branches.code AS branch_code, branches.name AS branch_name,
                        locations.public_id AS location_id, locations.code AS location_code, locations.name AS location_name
                 FROM org_location locations JOIN org_branch branches ON branches.id = locations.branch_id
                 WHERE locations.public_id = ? AND locations.enabled = 1 AND branches.enabled = 1
-                """, (rs, row) -> locationScope(rs), locationId);
+                """, rs -> rs.next() ? locationScope(rs) : null, locationId);
         if (scope == null) throw new InvalidRequestException("REPORT_SCOPE_UNAVAILABLE", "Reporting scope is unavailable.");
         Instant from = null;
         Instant to = null;
@@ -353,6 +443,14 @@ public class ReportingService {
         return new Object[] { LocalDateTime.ofInstant(context.from(), ZoneOffset.UTC),
                 LocalDateTime.ofInstant(context.to(), ZoneOffset.UTC),
                 context.scope().branchId(), context.scope().locationId() };
+    }
+
+    private static Object[] scopedReversalArguments(Context context, int ordinaryIntervals) {
+        Object[] interval = intervalArguments(context);
+        var arguments = new ArrayList<>(Arrays.asList(interval));
+        arguments.add(LocalDateTime.ofInstant(context.asOf().minus(RefundReconciliationService.GRACE_WINDOW), ZoneOffset.UTC));
+        arguments.addAll(Arrays.asList(expand(interval, ordinaryIntervals)));
+        return arguments.toArray();
     }
 
     private static Object[] expand(Object[] arguments, int repetitions) {
@@ -412,10 +510,65 @@ public class ReportingService {
             long onHandDelta, long reservedDelta, Instant occurredAt) { }
     public record ReservationRow(UUID id, UUID variantId, String sku, long quantity, String status,
             Instant createdAt, Instant expiresAt) { }
+    public record DetailPagination(int page, int size, boolean hasNext) { }
     public record InventoryReport(Context context, String sku, List<InventoryRow> rows,
-            List<MovementRow> movements, List<ReservationRow> reservations) { }
+            List<MovementRow> movements, List<ReservationRow> reservations,
+            @JsonInclude(JsonInclude.Include.NON_NULL) DetailPagination pagination,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Long lowStockCount) { }
     public record ReconciliationEntry(String category, UUID referenceId, UUID orderId, String status,
             String amount, String netEffect, Instant occurredAt, boolean exception) { }
     public record ReconciliationReport(Context context, List<ReconciliationEntry> entries,
-            String exceptionAmount, long exceptionCount, String currency) { }
+            String exceptionAmount, long exceptionCount, String currency,
+            @JsonInclude(JsonInclude.Include.NON_NULL) DetailPagination pagination) { }
+
+    private record BalancePage(List<InventoryRow> rows, boolean hasNext, Long lowStockCount) { }
+
+    private record DetailPage(int page, int size) {
+        static DetailPage optional(Integer page, Integer size) {
+            if (page == null && size == null) return null;
+            int requestedPage = page == null ? 0 : page;
+            int requestedSize = size == null ? 50 : size;
+            if (requestedPage < 0 || requestedSize < 1 || requestedSize > 100) {
+                throw new InvalidRequestException("INVALID_REPORT_PAGE",
+                        "Page must be non-negative and size must be between 1 and 100.");
+            }
+            return new DetailPage(requestedPage, requestedSize);
+        }
+
+        long offset() {
+            return (long) page * size;
+        }
+
+        long end() {
+            return offset() + size;
+        }
+
+        Object[] bounds(Object[] arguments) {
+            Object[] parameters = Arrays.copyOf(arguments, arguments.length + 3);
+            parameters[arguments.length] = offset();
+            parameters[arguments.length + 1] = end();
+            parameters[arguments.length + 2] = offset();
+            return parameters;
+        }
+
+        static String sql(DetailPage paging) {
+            return paging == null ? "" : " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
+        }
+
+        static Object[] arguments(DetailPage paging, Object[] arguments) {
+            if (paging == null) return arguments;
+            Object[] paged = Arrays.copyOf(arguments, arguments.length + 2);
+            paged[arguments.length] = paging.offset();
+            paged[arguments.length + 1] = paging.size + 1;
+            return paged;
+        }
+
+        <T> List<T> trim(List<T> rows) {
+            return rows.size() > size ? rows.subList(0, size) : rows;
+        }
+
+        DetailPagination info(boolean hasNext) {
+            return new DetailPagination(page, size, hasNext);
+        }
+    }
 }

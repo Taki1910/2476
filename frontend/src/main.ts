@@ -5,6 +5,7 @@ import App from './App.vue'
 const CatalogView = () => import('./views/CatalogView.vue')
 const CartView = () => import('./views/CartView.vue')
 const OrdersView = () => import('./views/OrdersView.vue')
+const NotificationsView = () => import('./views/NotificationsView.vue')
 const ProductView = () => import('./views/ProductView.vue')
 const PaymentResultView = () => import('./views/PaymentResultView.vue')
 const PickupQueueView = () => import('./views/PickupQueueView.vue')
@@ -12,6 +13,7 @@ const PickupDetailView = () => import('./views/PickupDetailView.vue')
 const OrderStatusView = () => import('./views/OrderStatusView.vue')
 const PosView = () => import('./views/PosView.vue')
 const ReportsView = () => import('./views/ReportsView.vue')
+const RefundOperationsView = () => import('./views/RefundOperationsView.vue')
 const PeopleAccessView = () => import('./views/PeopleAccessView.vue')
 const ShippingRulesView = () => import('./views/ShippingRulesView.vue')
 const PromotionsView = () => import('./views/PromotionsView.vue')
@@ -36,6 +38,7 @@ const router = createRouter({
     { path: '/', name: 'catalog', component: CatalogView },
     { path: '/cart', name: 'cart', component: CartView },
     { path: '/orders', name: 'orders', component: OrdersView, meta: { requiresAuth: true, permission: 'ORDER_PLACE' } },
+    { path: '/notifications', name: 'notifications', component: NotificationsView, meta: { requiresAuth: true, permission: 'ORDER_PLACE' } },
     { path: '/products/:id', name: 'product', component: ProductView },
     { path: '/promotions', name: 'offers', component: OffersView },
     { path: '/promotions/:familyId', name: 'offer-detail', component: OfferDetailView },
@@ -45,12 +48,13 @@ const router = createRouter({
     { path: '/forbidden', name: 'forbidden', component: AccessDeniedView },
     { path: '/payment/result', name: 'payment-result', component: PaymentResultView, meta: { requiresAuth: true } },
     { path: '/orders/:id', name: 'order-status', component: OrderStatusView, meta: { requiresAuth: true, permission: 'ORDER_PLACE' } },
-    { path: '/operations/fulfillments', name: 'fulfillment-queue', component: PickupQueueView, meta: { requiresAuth: true, permission: 'FULFILL_ORDER' } },
-    { path: '/operations/fulfillments/:id', name: 'fulfillment-detail', component: PickupDetailView, meta: { requiresAuth: true, permission: 'FULFILL_ORDER' } },
+    { path: '/operations/fulfillments', name: 'fulfillment-queue', component: PickupQueueView, meta: { requiresAuth: true, permissions: ['FULFILL_ORDER', 'POS_SELL'] } },
+    { path: '/operations/fulfillments/:id', name: 'fulfillment-detail', component: PickupDetailView, meta: { requiresAuth: true, permissions: ['FULFILL_ORDER', 'POS_SELL'] } },
     { path: '/operations/pickups', redirect: '/operations/fulfillments' },
     { path: '/operations/pickups/:id', redirect: to => `/operations/fulfillments/${to.params.id}` },
     { path: '/operations/pos', name: 'pos', component: PosView, meta: { requiresAuth: true, permission: 'POS_SELL' } },
     { path: '/operations/reports', name: 'reports', component: ReportsView, meta: { requiresAuth: true, permission: 'REPORT_VIEW' } },
+    { path: '/operations/refunds', name: 'refund-operations', component: RefundOperationsView, meta: { requiresAuth: true, permissions: ['ORDER_CANCEL', 'PAYMENT_RECONCILE'] } },
     { path: '/operations/people', name: 'people-access', component: PeopleAccessView, meta: { requiresAuth: true, permissions: ['STAFF_MANAGE_SCOPED', 'IDENTITY_MANAGE'] } },
     { path: '/operations/shipping', name: 'shipping-rules', component: ShippingRulesView, meta: { requiresAuth: true, permission: 'SHIPPING_RATE_MANAGE' } },
     { path: '/operations/promotions', name: 'promotions', component: PromotionsView, meta: { requiresAuth: true, permission: 'PROMOTION_MANAGE' } },

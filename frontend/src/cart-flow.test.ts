@@ -1,21 +1,39 @@
+import { operationsApi } from './operations-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compile, createRenderer, nextTick, ssrContextKey, type App, type Component, type ComponentOptions } from 'vue'
 import { parse } from 'vue/compiler-sfc'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import CartView from './views/CartView.vue'
 import OrderStatusView from './views/OrderStatusView.vue'
+import PaymentResultView from './views/PaymentResultView.vue'
+import paymentResultSource from './views/PaymentResultView.vue?raw'
+import VouchersView from './views/VouchersView.vue'
+import vouchersSource from './views/VouchersView.vue?raw'
 import orderStatusSource from './views/OrderStatusView.vue?raw'
 import AppShell from './App.vue'
 import appShellSource from './App.vue?raw'
 import cartSource from './views/CartView.vue?raw'
 import CommerceItems from './components/CommerceItems.vue'
 import itemsSource from './components/CommerceItems.vue?raw'
+import DemoPickupDetails from './components/DemoPickupDetails.vue'
+import demoPickupSource from './components/DemoPickupDetails.vue?raw'
+import OrderPriceBreakdown from './components/OrderPriceBreakdown.vue'
+import ReturnRequestsPanel from './components/ReturnRequestsPanel.vue'
+import returnsPanelSource from './components/ReturnRequestsPanel.vue?raw'
+import { returnApi, type ReturnPage } from './return-api'
+import orderPricesSource from './components/OrderPriceBreakdown.vue?raw'
 import ProductView from './views/ProductView.vue'
 import productSource from './views/ProductView.vue?raw'
 import CatalogView from './views/CatalogView.vue'
 import catalogSource from './views/CatalogView.vue?raw'
 import RegisterView from './views/RegisterView.vue'
 import registerSource from './views/RegisterView.vue?raw'
+import PromotionsView from './views/PromotionsView.vue'
+import promotionsSource from './views/PromotionsView.vue?raw'
+import PickupDetailView from './views/PickupDetailView.vue'
+import pickupDetailSource from './views/PickupDetailView.vue?raw'
+import PosView from './views/PosView.vue'
+import posSource from './views/PosView.vue?raw'
 import ShippingRulesView from './views/ShippingRulesView.vue'
 import shippingRulesSource from './views/ShippingRulesView.vue?raw'
 import ReportsView from './views/ReportsView.vue'
@@ -28,7 +46,7 @@ import ProductPresentationSummary from './components/ProductPresentationSummary.
 import productPresentationSummarySource from './components/ProductPresentationSummary.vue?raw'
 import StorefrontIntentLinks from './components/StorefrontIntentLinks.vue'
 import storefrontIntentLinksSource from './components/StorefrontIntentLinks.vue?raw'
-import { api, ApiError, type CartQuote, type FitAnalysis, type GeoReference, type Order, type ProductDetail, type ProductSummary, type ReconciliationEntry } from './api'
+import { api, ApiError, type CartQuote, type FitAnalysis, type GeoReference, type Order, type ProductDetail, type ProductSummary, type PromotionCampaign, type PromotionRule, type ManagedVoucherClaim, type ReconciliationEntry, type SavedVoucher } from './api'
 import { activateCart, addToCart, cart, setCartQuantity } from './cart'
 import { readCheckout } from './checkout'
 import { formatVnd } from './format'
@@ -37,8 +55,8 @@ import { setLocale, t } from './i18n'
 
 // Vue's own renderer is sufficient for interaction tests; no DOM dependency or
 // simulated API server. Real browser/SQL acceptance is a separate main-agent pass.
-type Node = { tag: string; text: string; props: Record<string, unknown>; children: Node[]; parent: Node | null; focus: () => void; options: Node[]; addEventListener: () => void; getRootNode: () => null }
-const node = (tag: string, text = ''): Node => ({ tag, text, props: {}, children: [], parent: null, focus: vi.fn(), options: [], addEventListener: vi.fn(), getRootNode: () => null })
+type Node = { tag: string; text: string; props: Record<string, unknown>; children: Node[]; parent: Node | null; focus: () => void; options: Node[]; addEventListener: () => void; getRootNode: () => null; showModal: () => void; close: () => void }
+const node = (tag: string, text = ''): Node => ({ tag, text, props: {}, children: [], parent: null, focus: vi.fn(), options: [], addEventListener: vi.fn(), getRootNode: () => null, showModal: vi.fn(), close: vi.fn() })
 const renderer = createRenderer<Node, Node>({
   createElement: tag => node(tag), createText: text => node('#text', text), createComment: text => node('#comment', text),
   setText: (target, text) => { target.text = text },
@@ -63,9 +81,15 @@ function clientComponent(component: Component, source: string): ComponentOptions
   } }
 }
 const cartComponent = clientComponent(CartView, cartSource)
-cartComponent.components = { CommerceItems: clientComponent(CommerceItems, itemsSource) }
+cartComponent.components = {
+  CommerceItems: clientComponent(CommerceItems, itemsSource),
+  DemoPickupDetails: clientComponent(DemoPickupDetails, demoPickupSource),
+  OrderPriceBreakdown: clientComponent(OrderPriceBreakdown, orderPricesSource),
+}
 const orderComponent = clientComponent(OrderStatusView, orderStatusSource)
-orderComponent.components = cartComponent.components
+orderComponent.components = { ...cartComponent.components, ReturnRequestsPanel: clientComponent(ReturnRequestsPanel, returnsPanelSource) }
+const paymentResultComponent = clientComponent(PaymentResultView, paymentResultSource)
+paymentResultComponent.components = cartComponent.components
 const shellComponent = clientComponent(AppShell, appShellSource)
 shellComponent.components = { ProductComparison: { render: () => null } }
 const productComponent = clientComponent(ProductView, productSource)
@@ -75,6 +99,8 @@ const catalogComponent = clientComponent(CatalogView, catalogSource)
 const registerComponent = clientComponent(RegisterView, registerSource)
 const storefrontIntentLinksComponent = clientComponent(StorefrontIntentLinks, storefrontIntentLinksSource)
 catalogComponent.components = { StorefrontHomepage: { render: () => null }, StorefrontIntentLinks: storefrontIntentLinksComponent, ProductPresentationSummary: productPresentationSummaryComponent }
+const promotionsComponent = clientComponent(PromotionsView, promotionsSource)
+const posComponent = clientComponent(PosView, posSource)
 const shippingRulesComponent = clientComponent(ShippingRulesView, shippingRulesSource)
 const inventoryTransfersComponent = clientComponent(InventoryTransfersView, inventoryTransfersSource)
 // The Node-only template compiler needs runtime syntax; erase TS non-null assertions only.
@@ -150,9 +176,13 @@ let root: Node
 let app: App<Node>
 let saved: Map<string, string>
 async function mount(component: Component = cartComponent, path = '/cart') {
+  if (component === cartComponent && cart.owner && !saved.has(`shoe-commerce:cart:v2:${cart.owner}`)) {
+    saved.set(`shoe-commerce:cart:v2:${cart.owner}`, JSON.stringify({ owner: cart.owner, items: cart.items }))
+  }
   root = node('root')
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/orders/:id', component: orderComponent },
+    { path: '/operations/refunds', name: 'refund-operations', component: { render: () => null } },
     { path: '/products/:id', component: CartView },
     { path: '/:pathMatch(.*)*', component: CartView },
   ] })
@@ -172,7 +202,12 @@ async function click(label: string) {
 beforeEach(() => {
   saved = new Map()
   vi.stubGlobal('localStorage', { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value), removeItem: (key: string) => saved.delete(key) })
+  const sessionSaved = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', { getItem: (key: string) => sessionSaved.get(key) ?? null,
+    setItem: (key: string, value: string) => sessionSaved.set(key, value), removeItem: (key: string) => sessionSaved.delete(key) })
   vi.stubGlobal('window', { setInterval: vi.fn(), clearInterval: vi.fn() })
+  vi.stubGlobal('Document', class {})
+  vi.stubGlobal('ShadowRoot', class {})
   session.account = { accountId: 'owner', login: 'customer', roles: [], permissions: ['ORDER_PLACE'] }
   cart.items = quote.items.map(line => ({ ...line, productId: line.variantId, amount: 150000, currency: 'VND', image: null }))
   cart.storageError = false
@@ -180,9 +215,61 @@ beforeEach(() => {
   vi.spyOn(api, 'cartQuote').mockResolvedValue(quote)
   vi.spyOn(api, 'cartCheckout').mockResolvedValue(order)
   vi.spyOn(api, 'savedVouchers').mockResolvedValue({items:[],page:0,size:20,hasNext:false})
+  vi.spyOn(returnApi, 'list').mockResolvedValue({ returns: [], items: [], hasMore: false, requestUntil: null })
   setLocale('en')
 })
 afterEach(() => { app?.unmount(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+describe('post-fulfillment return requests', () => {
+  it('sends a size exchange for a published replacement from the completed order', async () => {
+    vi.spyOn(api, 'order').mockResolvedValue({ ...order, id: 'a', status: 'PAID', pickupStatus: 'PICKED_UP', locationName: 'Test store' })
+    vi.mocked(returnApi.list).mockResolvedValue({ returns: [], hasMore: false, requestUntil: '2099-01-05T00:00:00Z', items: [{
+      orderItemId: 'shoe-line', sku: 'SHOE-40', size: '40', color: 'Ink', remainingQuantity: 2,
+      replacements: [{ variantId: 'replacement-41', size: '41', color: 'Ink' }],
+    }] })
+    const create = vi.spyOn(returnApi, 'create').mockResolvedValue({ returnId: 'saved-exchange' })
+    await mount(orderComponent, '/orders/a')
+    const update = async (element: Node | undefined, value: string) => {
+      expect(element).toBeDefined()
+      ;(element!.props['onUpdate:modelValue'] as (value: string) => void)(value)
+      await settle()
+    }
+    expect(returnApi.list).toHaveBeenCalledWith('a', false, 0)
+    const form = find(root, target => target.tag === 'form' && target.props.class === 'return-form')!
+    await update(findAll(form, target => target.tag === 'select')[0], 'SIZE_EXCHANGE')
+    await update(findAll(form, target => target.tag === 'select')[1], 'shoe-line')
+    await update(findAll(form, target => target.tag === 'select')[2], 'replacement-41')
+    await update(find(form, target => target.tag === 'textarea'), 'The shoe is too small')
+    await (form.props.onSubmit as (event: { preventDefault: () => void }) => Promise<void>)({ preventDefault() {} })
+    await settle()
+    expect(create).toHaveBeenCalledWith('a', false, expect.any(String), { kind: 'SIZE_EXCHANGE', reason: 'The shoe is too small',
+      items: [{ orderItemId: 'shoe-line', quantity: 1, targetVariantId: 'replacement-41' }] })
+  })
+
+  it('shows a cancel action only for the owner’s requested return', async () => {
+    vi.spyOn(api, 'order').mockResolvedValue({ ...order, id: 'a', status: 'PAID', pickupStatus: 'DELIVERED', locationName: 'Test store' })
+    const page: ReturnPage = { items: [], hasMore: false, requestUntil: '2099-01-05T00:00:00Z', returns: [{
+      returnId: 'request-a', status: 'REQUESTED', reason: 'Size does not fit', kind: 'REFUND_RETURN', closureReason: null,
+      createdAt: '2099-01-01T00:00:00Z', exchangeHeldUntil: null, refundStatus: null, approvedRefundAmount: null, items: [],
+    }] }
+    page.returns.push({ ...page.returns[0]!, returnId: 'request-b', status: 'APPROVED' })
+    vi.mocked(returnApi.list).mockResolvedValue(page)
+    const cancel = vi.spyOn(returnApi, 'action').mockImplementation(async () => {
+      vi.mocked(returnApi.list).mockResolvedValue({ ...page, returns: page.returns.map(row =>
+        row.returnId === 'request-a' ? { ...row, status: 'CANCELLED' } : row) })
+      return { status: 'CANCELLED' }
+    })
+    await mount(orderComponent, '/orders/a')
+    expect(findAll(root, target => target.tag === 'button' && text(target) === 'Cancel request')).toHaveLength(1)
+    await click('Cancel request')
+    const dialog = find(root, target => target.tag === 'dialog' && target.props['aria-labelledby'] === 'return-action-title')!
+    const confirm = find(dialog, target => target.tag === 'form')!
+    await (confirm.props.onSubmit as (event: { preventDefault: () => void }) => Promise<void>)({ preventDefault() {} })
+    await settle()
+    expect(cancel).toHaveBeenCalledWith('a', false, 'request-a', 'cancel', expect.any(String), undefined)
+    expect(find(root, target => target.tag === 'button' && text(target) === 'Cancel request')).toBeUndefined()
+  })
+})
 
 describe('guest registration cart handoff', () => {
   const guestLine = { productId: 'shoe', productName: 'Shoe', variantId: A, sku: 'SHOE-A', size: '40', color: 'Black', image: null, amount: 1200000, currency: 'VND' as const }
@@ -370,8 +457,8 @@ describe('order refresh privacy and recovery', () => {
 
 describe('transfer task filtering', () => {
   it('filters returned transfers and removes stale actions after a failed refresh', async () => {
-    vi.spyOn(api, 'inventoryTransferOptions').mockResolvedValue({ locations: [], stock: [] })
-    const reads = vi.spyOn(api, 'inventoryTransfers').mockResolvedValue([
+    vi.spyOn(operationsApi, 'inventoryTransferOptions').mockResolvedValue({ locations: [], stock: [] })
+    const reads = vi.spyOn(operationsApi, 'inventoryTransfers').mockResolvedValue([
       { transferId: 'draft-one', sourceLocationId: 'a', sourceLocationCode: 'A', sourceLocationName: 'A', destinationLocationId: 'b', destinationLocationCode: 'B', destinationLocationName: 'B', status: 'DRAFT', createdAt: '2026-10-01T00:00:00Z', dispatchedAt: null, receivedAt: null, items: [], replayed: false },
       { transferId: 'received-two', sourceLocationId: 'a', sourceLocationCode: 'A', sourceLocationName: 'A', destinationLocationId: 'b', destinationLocationCode: 'B', destinationLocationName: 'B', status: 'RECEIVED', createdAt: '2026-10-01T00:00:00Z', dispatchedAt: '2026-10-02T00:00:00Z', receivedAt: '2026-10-03T00:00:00Z', items: [], replayed: false },
     ])
@@ -402,15 +489,87 @@ describe('reporting interaction', () => {
   const products = {context,rows:[{variantId:'variant',sku:'DISCOUNTED-SKU',size:'40',onlineGross:'200000',posGross:'0',grossSales:'200000',successfulVoids:'150000',netSales:'0',itemDiscount:'0',orderDiscount:'50000',voucherDiscount:'0',merchandiseNetBeforeReversal:'150000'}],
     onlineGross:'200000',posGross:'0',grossSales:'200000',successfulVoids:'150000',netSales:'0',currency:'VND' as const,itemDiscount:'0',orderDiscount:'50000',voucherDiscount:'0',merchandiseNetBeforeReversal:'150000',unallocatedLegacyVoids:'0'}
   function reportsFixture(entries: ReconciliationEntry[] = []) {
-    vi.spyOn(api,'reportScope').mockResolvedValue({asOf:context.asOf,businessTimezone:context.businessTimezone,defaultFromDate:'2026-08-28',defaultToDate:'2026-08-30',locations:[context.scope]})
-    vi.spyOn(api,'netSales').mockResolvedValue(net)
-    vi.spyOn(api,'productSales').mockResolvedValue(products)
-    vi.spyOn(api,'inventoryReport').mockResolvedValue({context,rows:[],movements:[],reservations:[]})
-    vi.spyOn(api,'reconciliation').mockResolvedValue({context,entries,exceptionAmount:entries.length ? '125000' : '0',exceptionCount:entries.length,currency:'VND'})
+    vi.spyOn(operationsApi,'reportScope').mockResolvedValue({asOf:context.asOf,businessTimezone:context.businessTimezone,defaultFromDate:'2026-08-28',defaultToDate:'2026-08-30',locations:[context.scope]})
+    vi.spyOn(operationsApi,'netSales').mockResolvedValue(net)
+    vi.spyOn(operationsApi,'productSales').mockResolvedValue(products)
+    vi.spyOn(operationsApi,'inventoryReport').mockResolvedValue({context,rows:[],movements:[],reservations:[]})
+    vi.spyOn(operationsApi,'reconciliation').mockResolvedValue({context,entries,exceptionAmount:entries.length ? '125000' : '0',exceptionCount:entries.length,currency:'VND'})
   }
+  const paymentException: ReconciliationEntry = { category:'PAYMENT_REVIEW',referenceId:'attempt-1',orderId:'order-1',
+    status:'REVIEW_REQUIRED',amount:'125000',netEffect:'0',occurredAt:context.asOf,exception:true }
+  const reconciliationTotals = {context,exceptionAmount:'125000',exceptionCount:1,currency:'VND' as const}
+  async function nextPage(label: string) {
+    const pager = find(root,node => node.props['aria-label'] === t(label))!
+    const next = find(pager,node => node.tag === 'button' && text(node) === t('Next'))!
+    void (next.props.onClick as () => Promise<void>)()
+    await settle()
+  }
+
+  it('keeps actionable exceptions visible while paging a full mixed ledger', async () => {
+    reportsFixture()
+    const payment = {...paymentException,category:'ONLINE_CAPTURE',exception:false,orderId:'capture-order'}
+    vi.mocked(operationsApi.reconciliation).mockImplementation(async (_from,_to,_location,paging) => {
+      const page = paging?.page ?? 0
+      const entries = paging?.exceptionsOnly ? [paymentException] : Array.from({length:50}, (_,index) => ({
+        ...payment, referenceId:`capture-${page}-${index}`, orderId:`capture-order-${page}-${index}`,
+      }))
+      return {...reconciliationTotals,entries,pagination:{page,size:50,hasNext:!paging?.exceptionsOnly && page === 0}}
+    })
+    await mount(reportsComponent,'/reports')
+
+    expect(text(root)).toContain('order-1')
+    expect(text(root)).toContain('capture-order-0-49')
+    await nextPage('Reconciliation pages')
+    expect(operationsApi.reconciliation).toHaveBeenLastCalledWith('2026-08-28','2026-08-30','location',{page:1,size:50})
+    expect(operationsApi.inventoryReport).toHaveBeenCalledTimes(1)
+    expect(operationsApi.netSales).toHaveBeenCalledTimes(1)
+    expect(text(root)).toContain('capture-order-1-49')
+    expect(text(root)).toContain('order-1')
+  })
+
+  it('clears report data and invalidates pending pages when location access is revoked', async () => {
+    session.account = { accountId:'operator',login:'operator',roles:['OPERATIONS'],permissions:['REPORT_VIEW','PAYMENT_RECONCILE'] }
+    reportsFixture([paymentException])
+    const firstInventory = {context,rows:[],movements:[],reservations:[],pagination:{page:0,size:50,hasNext:true}}
+    const pendingInventory = deferred<typeof firstInventory>()
+    vi.mocked(operationsApi.inventoryReport).mockImplementation(async (_location,_sku,paging) =>
+      paging?.page === 1 ? pendingInventory.promise : firstInventory)
+    vi.mocked(operationsApi.reconciliation).mockImplementation(async (_from,_to,_location,paging) => {
+      if (paging?.page === 1) throw new ApiError(403,'ACCESS_DENIED','location revoked')
+      return {...reconciliationTotals,entries:[paymentException],pagination:{page:0,size:50,hasNext:!paging?.exceptionsOnly}}
+    })
+    await mount(reportsComponent,'/reports')
+    expect(text(root)).toContain(t('Reconcile with VNPAY'))
+
+    await nextPage('Inventory pages')
+    await nextPage('Reconciliation pages')
+    pendingInventory.resolve({...firstInventory,pagination:{page:1,size:50,hasNext:false}})
+    await settle()
+
+    expect(text(root)).toContain(t('This account is not authorized for this action or location.'))
+    expect(text(root)).not.toContain('DISCOUNTED-SKU')
+    expect(text(root)).not.toContain('order-1')
+    expect(text(root)).not.toContain(t('Reconcile with VNPAY'))
+    expect(find(root,node => node.props['aria-label'] === t('Inventory pages'))).toBeUndefined()
+  })
+
+  it('shows reversal conflicts in both locales without offering a capture reconciliation action', async () => {
+    session.account = { accountId:'operator',login:'operator',roles:['OPERATIONS'],permissions:['REPORT_VIEW','PAYMENT_RECONCILE'] }
+    reportsFixture([{...paymentException, category:'REVERSAL_EVIDENCE_CONFLICT', referenceId:'conflict-1'}])
+    await mount(reportsComponent,'/reports')
+    expect(text(root)).toContain('Reversal evidence conflict')
+    expect(text(root)).toContain('Successful reversals')
+    expect(text(root)).toContain('VNPAY evidence conflicts with the recorded reversal.')
+    expect(text(root)).not.toContain(t('Reconcile with VNPAY'))
+    setLocale('vi-VN'); await settle()
+    expect(text(root)).toContain('Xung đột chứng từ hoàn tiền')
+    expect(text(root)).toContain('Hoàn tiền đã ghi nhận')
+    expect(text(root)).toContain('Chứng từ VNPAY mâu thuẫn với giao dịch hoàn tiền đã ghi.')
+  })
+
   it('renders server merchandise discounts, shipping and legacy explanation in both locales', async () => {
     reportsFixture()
-    vi.mocked(api.netSales).mockResolvedValue({...net,unallocatedLegacyVoids:'150000'})
+    vi.mocked(operationsApi.netSales).mockResolvedValue({...net,unallocatedLegacyVoids:'150000'})
     await mount(reportsComponent,'/reports')
     expect(text(root)).toContain('Merchandise before discounts')
     expect(text(root)).toContain('Shipping reversals')
@@ -424,13 +583,13 @@ describe('reporting interaction', () => {
   it('discards stale report groups and hides old results when a refresh fails', async () => {
     reportsFixture(); await mount(reportsComponent,'/reports')
     const stale=deferred<typeof net>()
-    vi.mocked(api.netSales).mockReturnValueOnce(stale.promise).mockResolvedValueOnce({...net,netSales:'777'})
+    vi.mocked(operationsApi.netSales).mockReturnValueOnce(stale.promise).mockResolvedValueOnce({...net,netSales:'777'})
     const submit=()=>{ (find(root,n=>n.tag==='form')!.props.onSubmit as (event:unknown)=>void)({preventDefault:()=>{}}) }
     submit(); await settle(); submit(); await settle()
     expect(text(root)).toContain('777')
     stale.resolve({...net,netSales:'999'}); await settle()
     expect(text(root)).toContain('777'); expect(text(root)).not.toContain('999')
-    vi.mocked(api.productSales).mockRejectedValueOnce(new ApiError(403,'ACCESS_DENIED','private'))
+    vi.mocked(operationsApi.productSales).mockRejectedValueOnce(new ApiError(403,'ACCESS_DENIED','private'))
     submit(); await settle()
     expect(text(root)).not.toContain('DISCOUNTED-SKU')
     expect(text(root)).toContain(t('This account is not authorized for this action or location.'))
@@ -438,12 +597,27 @@ describe('reporting interaction', () => {
   it('shows one explicit QueryDr action only to an authorized operator and reports the safe outcome', async () => {
     session.account = { accountId: 'operator', login: 'operator', roles: ['OPERATIONS'], permissions: ['REPORT_VIEW', 'PAYMENT_RECONCILE'] }
     reportsFixture([{ category:'PAYMENT_REVIEW',referenceId:'attempt-1',orderId:'order-1',status:'REVIEW_REQUIRED',amount:'125000',netEffect:'0',occurredAt:context.asOf,exception:true }])
-    const reconcile = vi.spyOn(api,'reconcilePaymentAttempt').mockResolvedValue({attemptId:'attempt-1',orderId:'order-1',providerReference:'PAY123',previousState:'REVIEW_REQUIRED',currentState:'REVIEW_REQUIRED',outcome:'STILL_REVIEW_REQUIRED',resolved:false,replayed:false})
+    vi.mocked(operationsApi.reconciliation).mockImplementation(async (_from,_to,_location,paging) => {
+      const page = paging?.page ?? 0
+      return {...reconciliationTotals,entries:paging?.exceptionsOnly ? [paymentException] : [],
+        pagination:{page,size:50,hasNext:page === 0}}
+    })
+    vi.mocked(operationsApi.inventoryReport).mockImplementation(async (_location,_sku,paging) => {
+      const page = paging?.page ?? 0
+      return {context,rows:[],movements:[],reservations:[],pagination:{page,size:50,hasNext:page === 0}}
+    })
+    const reconcile = vi.spyOn(operationsApi,'reconcilePaymentAttempt').mockResolvedValue({attemptId:'attempt-1',orderId:'order-1',providerReference:'PAY123',previousState:'REVIEW_REQUIRED',currentState:'REVIEW_REQUIRED',outcome:'STILL_REVIEW_REQUIRED',resolved:false,replayed:false})
     await mount(reportsComponent,'/reports')
 
+    await nextPage('Inventory pages')
+    await nextPage('Reconciliation pages')
+    await nextPage('Exception pages')
     await click('Reconcile with VNPAY')
 
     expect(reconcile).toHaveBeenCalledOnce()
+    expect(operationsApi.inventoryReport).toHaveBeenLastCalledWith('location','',{page:1,size:50})
+    expect(operationsApi.reconciliation).toHaveBeenNthCalledWith(5,'2026-08-28','2026-08-30','location',{page:1,size:50})
+    expect(operationsApi.reconciliation).toHaveBeenLastCalledWith('2026-08-28','2026-08-30','location',{page:1,size:50,exceptionsOnly:true})
     expect(text(root)).toContain(t('Still requires review'))
   })
   it('does not expose the financial action without PAYMENT_RECONCILE', async () => {
@@ -501,7 +675,80 @@ describe('cart view interaction', () => {
     expect(text(root).split(t('How should we fulfill this order?'))).toHaveLength(2)
     expect(find(root, target => target.props.id === 'pickup-location')).toBeDefined()
   })
-  it('quotes and checks out delivery only after ward resolution and maps address errors to the field', async () => {
+  it('updates simulated directions only for the demo pickup location selected in the quote', async () => {
+    const floor = '14a4e131-1b19-3221-8962-0b024bb85bdd'
+    const stock = 'c11c1e2d-2498-3cc0-b4ef-88fe159ddf9e'
+    vi.mocked(api.cartQuote).mockResolvedValue({ ...quote, pickupLocations: [
+      { id: floor, code: 'DEMO-FLOOR', name: 'Demo Sales Floor' },
+      { id: stock, code: 'DEMO-STOCK', name: 'Demo Stockroom' },
+      { id: 'other-location', code: 'DEMO-FLOOR', name: 'Another branch' },
+    ] })
+    await mount()
+    await click('Check price & availability')
+    expect(text(root)).toContain(t('12 Simulation Street, Zone A, Demo City'))
+    const select = find(root, target => target.props.id === 'pickup-location')!
+    const change = select.props.onChange as (event: unknown) => void
+    change({ target: { value: stock } })
+    await settle()
+    expect(text(root)).toContain(t('24 Simulation Street, Zone B, Demo City'))
+    expect(text(root)).toContain(t('Use Gate B and show your order reference at the visitor desk.'))
+    change({ target: { value: 'other-location' } })
+    await settle()
+    expect(text(root)).not.toContain(t('Demo pickup address'))
+  })
+  it.each([true, false])('selects wards directly while preserving the request format (guest %s)', async guest => {
+    if (guest) { session.account = undefined; cart.owner = null }
+    vi.spyOn(api, 'provinces').mockResolvedValue([{ code: '79', label: 'TP.HCM' }])
+    vi.spyOn(api, 'districts').mockResolvedValue([{ code: '760', label: 'Quận 1' }, { code: 'VN79', label: 'TP.HCM' }])
+    vi.spyOn(api, 'wards').mockResolvedValue([{ code: 'w1', label: 'Sài Gòn' }])
+    const estimate = vi.spyOn(api, 'shippingEstimate').mockReturnValue(new Promise(() => {}))
+    await mount()
+    if (guest) await click('Estimate delivery before signing in')
+    else (find(root, target => target.tag === 'input' && target.props.value === 'DELIVERY')!.props.onChange as () => void)()
+    await settle()
+    for (const [field, value] of [['delivery-province', '79'], ['delivery-ward', 'w1']]) {
+      expect(find(root, target => target.props.id === 'delivery-district')).toBeUndefined()
+      const select = find(root, target => target.props.id === field)!
+      expect(select.props.disabled).toBeFalsy()
+      ;(select.props.onChange as (event: unknown) => void)({ target: { value } })
+      await settle()
+    }
+    expect(api.wards).toHaveBeenCalledWith('79', 'VN79')
+    await click(guest ? 'Calculate estimate' : 'Check price & availability')
+    expect((guest ? estimate : vi.mocked(api.cartQuote)).mock.calls[0][1]).toMatchObject({
+      destinationProvinceCode: '79', destinationDistrictCode: 'VN79', destinationWardCode: 'w1',
+    })
+  })
+  it('estimates delivery for a guest from area alone without creating a quote', async () => {
+    session.account = undefined
+    cart.owner = null
+    vi.spyOn(api, 'provinces').mockResolvedValue([{ code: '79', label: 'Ho Chi Minh City' }])
+    vi.spyOn(api, 'districts').mockResolvedValue([{ code: '760', label: 'District 1' }])
+    vi.spyOn(api, 'wards').mockResolvedValue([{ code: 'DEMO-760-01', label: 'Ben Nghe Ward' }])
+    const pending = deferred<Awaited<ReturnType<typeof api.shippingEstimate>>>()
+    const estimate = vi.spyOn(api, 'shippingEstimate').mockReturnValue(pending.promise)
+    await mount()
+    await click('Estimate delivery before signing in')
+    for (const [field, value] of [['province', '79'], ['district', '760'], ['ward', 'DEMO-760-01']]) {
+      const select = find(root, target => target.props.id === `delivery-${field}`)!
+      ;(select.props.onChange as (event: unknown) => void)({ target: { value } })
+      await settle()
+    }
+    expect(find(root, target => target.props.id === 'receiver-name')).toBeUndefined()
+    await click('Calculate estimate')
+    expect(estimate.mock.calls[0][1]).toEqual({ destinationProvinceCode: '79', destinationDistrictCode: '760', destinationWardCode: 'DEMO-760-01' })
+    pending.resolve({ currency: 'VND', calculatedAt: '2026-12-01T02:00:00Z', merchandiseAmount: 550000, shippingFeeAmount: 80000, estimatedTotalAmount: 630000, deliveryDays: { min: 3, max: 5 } })
+    await settle()
+    expect(text(root)).toContain(t('Estimated total before offers'))
+    expect(text(root)).toContain(formatVnd(630000))
+    expect(text(root)).toContain(t('Estimated delivery in {min}–{max} days', { min: 3, max: 5 }))
+    expect(api.cartQuote).not.toHaveBeenCalled()
+    expect(api.cartCheckout).not.toHaveBeenCalled()
+    cart.items[1].quantity = 3
+    await settle()
+    expect(text(root)).not.toContain(t('Estimated total before offers'))
+  })
+  it('quotes delivery using area alone and requires recipient details before checkout', async () => {
     vi.spyOn(api, 'provinces').mockResolvedValue([{ code: '79', label: 'Ho Chi Minh City' }])
     vi.spyOn(api, 'districts').mockResolvedValue([{ code: '760', label: 'District 1' }])
     vi.spyOn(api, 'wards').mockResolvedValue([{ code: 'DEMO-760-01', label: 'Ben Nghe Ward' }])
@@ -513,23 +760,34 @@ describe('cart view interaction', () => {
     await settle()
     ;(find(root, target => target.props.id === 'delivery-district')!.props.onChange as (event: unknown) => void)({ target: { value: '760' } })
     await settle()
-    ;(find(root, target => target.props.id === 'delivery-ward')!.props.onChange as (event: unknown) => void)({ target: { value: 'DEMO-760-01' } })
-    await settle()
     await click('Check price & availability')
     expect(api.cartQuote).not.toHaveBeenCalled()
-    expect(text(root)).toContain(t('Enter a valid street and house address.'))
-    for (const [id, value] of [['receiver-name', 'Nguyen Van A'], ['receiver-phone', '0900000000'], ['delivery-address-line', '12 Nguyen Hue']] as const) {
-      ;(find(root, target => target.props.id === id)!.props.onInput as (event: unknown) => void)({ target: { value } })
-    }
+    expect(text(root)).toContain(t('Choose a valid ward.'))
+    ;(find(root, target => target.props.id === 'delivery-ward')!.props.onChange as (event: unknown) => void)({ target: { value: 'DEMO-760-01' } })
     await settle()
     await click('Check price & availability')
     expect(vi.mocked(api.cartQuote).mock.calls[0][1]).toEqual({
       type: 'DELIVERY', destinationProvinceCode: '79', destinationDistrictCode: '760', destinationWardCode: 'DEMO-760-01',
     })
+    const confirm = find(root, node => node.tag === 'button' && text(node) === t('Confirm total & create order'))!
+    expect(confirm.props.disabled).toBe(true)
+    expect(text(root)).toContain(t('Complete recipient details to place your order.'))
+    expect(api.cartCheckout).not.toHaveBeenCalled()
+    for (const [id, value] of [['receiver-name', 'Nguyen Van A'], ['receiver-phone', '0900000000'], ['delivery-address-line', '12 Nguyen Hue']] as const) {
+      ;(find(root, target => target.props.id === id)!.props.onInput as (event: unknown) => void)({ target: { value } })
+    }
+    await settle()
+    expect(api.cartQuote).toHaveBeenCalledOnce()
     await click('Confirm total & create order')
     expect(find(root, target => target.props.id === 'delivery-address-line')?.props['aria-invalid']).toBe('true')
     expect(text(root)).toContain(t('Enter a valid street and house address.'))
     expect(text(root)).not.toContain('private detail')
+    expect(text(root)).toContain(t('Retry saved checkout'))
+    ;(find(root, target => target.props.id === 'delivery-ward')!.props.onChange as (event: unknown) => void)({ target: { value: 'DEMO-760-02' } })
+    await settle()
+    expect(text(root)).not.toContain(t('Retry saved checkout'))
+    await click('Check price & availability')
+    expect(vi.mocked(api.cartQuote).mock.lastCall?.[1]).toMatchObject({ destinationWardCode: 'DEMO-760-02' })
   })
   it('renders stacked item, order, and delivery savings with the authoritative total', async () => {
     const promoted={...quote,fulfillmentType:'DELIVERY' as const,merchandiseAmount:550000,merchandiseDiscountAmount:70000,shippingFeeAmount:80000,shippingDiscountAmount:80000,totalAmount:480000,adjustments:[
@@ -704,6 +962,22 @@ describe('cart view interaction', () => {
     expect(text(root)).not.toContain(t('Suggestions unavailable. Keep typing or search.'))
     current.resolve({ query: 'court', results: [], suggestions: [], interpreted: { colors: [], categories: [], maximumPrice: null, skuLookup: false } }); await settle()
     expect(text(root)).toContain(t('No suggestions yet. Press Enter to search.'))
+  })
+  it('does not flash an empty autocomplete message while debouncing a keystroke', async () => {
+    vi.spyOn(api, 'storefrontHomepage').mockResolvedValue({ publishedRevisionId: null, publishedAt: null, sections: [] })
+    vi.spyOn(api, 'products').mockResolvedValue([])
+    const pending = deferred<Awaited<ReturnType<typeof api.discovery>>>()
+    vi.spyOn(api, 'discovery').mockReturnValueOnce(pending.promise)
+    await mount(catalogComponent, '/')
+    vi.useFakeTimers()
+    const input = find(root, target => target.props.id === 'product-search')!
+    ;(input.props.onInput as Function)({ target: { value: 'run' } }); await settle()
+    expect(text(root)).not.toContain(t('No suggestions yet. Press Enter to search.'))
+    await vi.advanceTimersByTimeAsync(250); await settle()
+    expect(text(root)).toContain(t('Searching products…'))
+    pending.resolve({ query: 'run', results: [], suggestions: [], interpreted: { colors: [], categories: [], maximumPrice: null, skuLookup: false } }); await settle()
+    expect(text(root)).toContain(t('No suggestions yet. Press Enter to search.'))
+    vi.useRealTimers()
   })
   it('keeps exact discovery results separate from available recovery suggestions', async () => {
     vi.spyOn(api, 'storefrontHomepage').mockResolvedValue({ publishedRevisionId: null, publishedAt: null, sections: [] })
@@ -898,14 +1172,51 @@ describe('cart view interaction', () => {
     await mount()
     await click('Check price & availability')
     expect(api.cartCheckout).not.toHaveBeenCalled()
-    expect(text(root)).toContain(t('{name} · Size {size} is now {amount}. Review the updated total before continuing.', { name: 'Metro Runner', size: '42', amount: language === 'en' ? '₫200,000' : '200.000 ₫' }))
-    expect(text(root)).toContain(language === 'en' ? '₫550,000' : '550.000 ₫')
+    expect(text(root)).toContain(t('{name} · Size {size} is now {amount}. Review the updated total before continuing.', { name: 'Metro Runner', size: '42', amount: language === 'en' ? '200,000\u00a0₫' : '200.000\u00a0₫' }))
+    expect(text(root)).toContain(language === 'en' ? '550,000\u00a0₫' : '550.000\u00a0₫')
     await click('Confirm total & create order')
     expect(api.cartCheckout).toHaveBeenCalledOnce()
     expect(vi.mocked(api.cartCheckout).mock.calls[0].slice(0, 2)).toEqual(['quote', [{ variantId: A, quantity: 1 }, { variantId: B, quantity: 2 }]])
     expect(text(root)).toContain('SC-ORDER')
-    expect(text(root)).toContain('RUN-42')
+    expect(text(root)).toContain('Metro Runner')
     expect(cart.items).toHaveLength(0)
+  })
+  it('replays the exact cash receipt after a lost response without reloading a cashier-only task', async () => {
+    session.account!.permissions = ['POS_SELL']
+    const detail = clientComponent(PickupDetailView, pickupDetailSource)
+    detail.components = { ...cartComponent.components, ReversalReviewPanel: {}, ReturnRequestsPanel: {} }
+    const location = { locationId: 'shop', branchId: 'b', locationCode: 'S', locationName: 'Store' }
+    const task = vi.spyOn(operationsApi, 'pickupTask').mockResolvedValueOnce({ ...location, orderId: order.id,
+      branchName: 'Branch', branchCode: 'B', items: [], itemCount: 1, sku: null, size: null, quantity: 1,
+      deliveryFeeAmount: 0, fulfillmentId: 'f', fulfillmentStatus: 'OUT_FOR_DELIVERY', fulfillmentType: 'DELIVERY',
+      paymentMethod: 'COD', totalAmount: 900000, orderStatus: 'PENDING_PAYMENT' }).mockRejectedValue(new ApiError(404, 'NOT_FOUND', 'Gone'))
+    vi.spyOn(operationsApi, 'currentPosShift').mockResolvedValue({ id: 'shift', status: 'OPEN',
+      register: { ...location, id: 'r', code: 'R' }, openedAt: '2026-12-01', expectedCash: 0, currency: 'VND' })
+    const collect = vi.spyOn(operationsApi, 'collectCash').mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValue({ ...location, id: 'f', orderId: order.id, type: 'DELIVERY', status: 'DELIVERED', createdAt: '2026-12-01', deliveryFeeAmount: 0 })
+    await mount(detail, '/orders/' + order.id)
+    for (const label of ['Collect cash', 'Retry receipt']) {
+      await click(label)
+      const dialog = find(root, target => target.tag === 'dialog')!
+      const confirm = find(dialog, target => target.tag === 'button' && text(target) === t(label))!
+      ;(confirm.props.onClick as () => void)()
+      await settle()
+    }
+    expect(task).toHaveBeenCalledOnce()
+    expect(collect.mock.calls[0]).toEqual(['f', 'shift', 900000, expect.any(String)])
+    expect(collect.mock.calls[1]).toEqual(collect.mock.calls[0])
+    expect(text(root)).toContain(t('Cash received and fulfillment completed.'))
+  })
+  it('places a pay-at-pickup order without sending the customer to VNPAY', async () => {
+    vi.mocked(api.cartCheckout).mockResolvedValueOnce({ ...order, paymentMethod: 'PAY_AT_PICKUP' })
+    await mount(); await click('Check price & availability')
+    const method = find(root, target => target.props.id === 'payment-method')!
+    ;(method.props.onChange as (event: unknown) => void)({ target: { value: 'cash' } })
+    await settle()
+    await click('Confirm total & create order')
+    expect(vi.mocked(api.cartCheckout).mock.calls[0][4]).toBe('PAY_AT_PICKUP')
+    expect(text(root)).toContain(t('Pay at pickup'))
+    expect(text(root)).not.toContain(t('Pay with VNPAY'))
   })
   it('invalidates a reviewed quote when any line quantity changes', async () => {
     await mount(); await click('Check price & availability')
@@ -963,6 +1274,25 @@ describe('cart view interaction', () => {
     expect(text(root)).not.toContain(t('Confirm total & create order'))
     expect(api.cartCheckout).not.toHaveBeenCalled()
   })
+  it.each(['success', 'failure'])('ignores a pending pickup quote %s after switching to delivery', async outcome => {
+    const pending = deferred<CartQuote>()
+    vi.mocked(api.cartQuote).mockReturnValueOnce(pending.promise)
+    vi.spyOn(api, 'provinces').mockResolvedValue([])
+    await mount()
+    await click('Check price & availability')
+
+    const delivery = find(root, target => target.tag === 'input' && target.props.value === 'DELIVERY')!
+    ;(delivery.props.onChange as () => void)()
+    await settle()
+    if (outcome === 'success') pending.resolve(quote)
+    else pending.reject(new ApiError(409, 'INSUFFICIENT_STOCK', 'Pickup is unavailable.', B))
+    await settle()
+
+    expect(text(root)).not.toContain(t('Confirm total & create order'))
+    expect(text(root)).not.toContain(t('Reduce the quantity or remove it'))
+    expect(text(root)).toContain(t('Check price & availability'))
+    expect(api.cartCheckout).not.toHaveBeenCalled()
+  })
   it('shows a recovery storage error when adding from a product cannot safely clear a rejected checkout', async () => {
     saved.set('shoe-commerce:checkout:owner', JSON.stringify({ accountId: 'owner', key: 'old-key', quoteId: 'quote', items: [{ variantId: A, quantity: 1 }], rejected: true }))
     vi.spyOn(localStorage, 'removeItem').mockImplementation(() => { throw new Error('denied') })
@@ -1001,6 +1331,32 @@ describe('cart view interaction', () => {
     expect(vi.mocked(api.cartQuote).mock.calls[0][2]).toEqual({type:'CLAIM',claimId:'claim-a'})
   })
 
+  it('preselects a voucher from a later page by checking ownership before a deliberate apply', async () => {
+    vi.mocked(api.savedVouchers).mockResolvedValue({ items: [], page: 0, size: 20, hasNext: true })
+    const claim = vi.spyOn(api, 'voucherClaimState').mockResolvedValue({
+      familyId: 'family-21', claimed: true, offerAvailability: 'AVAILABLE',
+      claim: { claimId: 'claim-21', familyId: 'family-21', claimStatus: 'CLAIMED', claimedAt: '2026-12-09T05:00:00Z' },
+    })
+    await mount(cartComponent, '/cart?voucher=family-21')
+
+    expect(claim).toHaveBeenCalledWith('family-21')
+    expect(find(root, target => target.props.id === 'saved-voucher')?.props.value).toBe('claim-21')
+    expect(api.cartQuote).not.toHaveBeenCalled()
+    await click('Apply saved offer')
+    expect(vi.mocked(api.cartQuote).mock.calls[0][2]).toEqual({ type: 'CLAIM', claimId: 'claim-21' })
+  })
+
+  it('drops an unowned linked voucher and leaves ordinary cart pricing available', async () => {
+    vi.spyOn(api, 'voucherClaimState').mockResolvedValue({
+      familyId: 'unowned', claimed: false, offerAvailability: 'UNCLAIMED', claim: null,
+    })
+    await mount(cartComponent, '/cart?voucher=unowned')
+    expect(text(root)).toContain(t('This offer is unavailable. Choose another offer or continue without one.'))
+    expect(find(root, target => target.props.id === 'saved-voucher')?.props.value).toBe('')
+    await click('Check price & availability')
+    expect(vi.mocked(api.cartQuote).mock.calls[0][2]).toEqual({ type: 'NONE' })
+  })
+
   it('stops stale checkout, shows both totals, and requires deliberate review', async () => {
     const applied={...quote,totalAmount:500000,adjustments:[{name:'Saved offer',layer:'VOUCHER_SELECTED' as const,amount:50000,acquisitionMode:'CLAIMABLE' as const,claimId:'claim-a'}]}
     vi.mocked(api.cartQuote).mockResolvedValueOnce(applied).mockResolvedValueOnce(quote)
@@ -1013,6 +1369,241 @@ describe('cart view interaction', () => {
     expect(find(root,target=>target.tag==='button'&&text(target)===t('Confirm total & create order'))?.props.disabled).toBe(true)
     await click('I reviewed the new total')
     expect(find(root,target=>target.tag==='button'&&text(target)===t('Confirm total & create order'))?.props.disabled).toBe(false)
+  })
+  it('preserves the confirmed quote when applying an invalid voucher code fails', async () => {
+    vi.mocked(api.cartQuote).mockResolvedValueOnce(quote).mockRejectedValueOnce(new ApiError(400, 'VOUCHER_NOT_FOUND_OR_UNAVAILABLE', 'internal voucher detail'))
+    await mount()
+    await click('Check price & availability')
+    expect(text(root)).toContain(t('Review confirmed prices'))
+    const input = find(root, target => target.props.id === 'voucher-code')!
+    ;(input.props.onInput as (event: unknown) => void)({ target: { value: 'BADCODE' } })
+    await settle()
+    const form = find(root, target => target.props.class === 'voucher-code-form')!
+    ;(form.props.onSubmit as (event: { preventDefault: () => void }) => void)({ preventDefault() {} })
+    await settle()
+    expect(text(root)).toContain(t('Review confirmed prices'))
+    expect(find(root, target => target.tag === 'button' && text(target) === t('Confirm total & create order'))?.props.disabled).toBe(false)
+    const voucherError = find(root, target => target.props.role === 'alert'
+      && text(target).includes(t('This offer is unavailable. Choose another offer or continue without one.')))
+    expect(voucherError).toBeDefined()
+    expect(text(root)).not.toContain('internal voucher detail')
+  })
+})
+
+describe('review regressions for active checkout and payment context', () => {
+  it('links the saved voucher on the next page to its family-specific cart URL', async () => {
+    const voucher = (n: number): SavedVoucher => ({
+      claimId: `claim-${n}`, claimStatus: 'CLAIMED', claimedAt: '2026-12-09T05:00:00Z',
+      offerAvailability: 'AVAILABLE', termsAvailable: true,
+      offer: { familyId: `family-${n}`, acquisitionMode: 'CLAIMABLE', name: `Saved offer ${n}`,
+        customerSummary: 'Saved', customerTerms: 'Terms', effectType: 'ORDER_FIXED', fixedAmount: 50000,
+        validFrom: '2026-12-09T05:00:00Z', claimable: true },
+    })
+    vi.mocked(api.savedVouchers)
+      .mockResolvedValueOnce({ items: Array.from({ length: 20 }, (_, n) => voucher(n + 1)), page: 0, size: 20, hasNext: true })
+      .mockResolvedValueOnce({ items: [voucher(21)], page: 1, size: 20, hasNext: false })
+    await mount(clientComponent(VouchersView, vouchersSource), '/account/vouchers')
+    await click('Load more vouchers')
+    const handoff = find(root, target => target.props.href === '/cart?voucher=family-21')
+    expect(handoff && text(handoff)).toBe(t('Use in cart'))
+  })
+
+  it.each(['PENDING', 'FAILED'] as const)('ignores a late retry outcome %s after switching payment attempts', async status => {
+    const oldOrder = { ...order, id: 'old-order', orderReference: 'SC-OLD', itemCount: 1, currency: 'VND' as const }
+    const newOrder = { ...oldOrder, id: 'new-order', orderReference: 'SC-NEW', status: 'PAID' as const }
+    const oldAttempt = { id: 'old-attempt', orderId: 'old-order', provider: 'VNPAY' as const,
+      merchantTransactionReference: 'old', status: 'FAILED' as const, amount: oldOrder.totalAmount,
+      currency: 'VND' as const, createdAt: '2026-12-09T02:00:00Z', expiresAt: '2026-12-09T02:15:00Z' }
+    vi.spyOn(api, 'paymentAttempt').mockImplementation(async id => id === 'old-attempt'
+      ? oldAttempt : { ...oldAttempt, id: 'new-attempt', orderId: 'new-order', status: 'SUCCEEDED' })
+    vi.spyOn(api, 'order').mockImplementation(async id => id === 'old-order' ? oldOrder : newOrder)
+    const pending = deferred<Awaited<ReturnType<typeof api.pay>>>()
+    const pay = vi.spyOn(api, 'pay').mockReturnValue(pending.promise)
+    const assign = vi.fn()
+    vi.stubGlobal('window', { location: { assign } })
+    const router = await mount(paymentResultComponent, '/payment/result?attemptId=old-attempt')
+    await click('Try VNPAY again')
+    await router.push('/payment/result?attemptId=new-attempt')
+    await settle()
+
+    pending.resolve({ attempt: { ...oldAttempt, status }, paymentUrl: 'https://example.test/old-order', created: false })
+    await settle()
+    expect(text(root)).toContain('SC-NEW')
+    expect(assign).not.toHaveBeenCalled()
+    expect(pay).toHaveBeenCalledOnce()
+  })
+
+  it.each(['before', 'after'] as const)('rejects checkout when a different tab changed the cart %s the quote', async when => {
+    const changeInOtherTab = () => saved.set('shoe-commerce:cart:v2:owner', JSON.stringify({ owner: 'owner', items: [] }))
+    await mount()
+    if (when === 'before') changeInOtherTab()
+    await click('Check price & availability')
+    if (when === 'after') changeInOtherTab()
+    await click('Confirm total & create order')
+    expect(api.cartCheckout).not.toHaveBeenCalled()
+    expect(text(root)).toContain(t('Checkout or cart changed in another tab. Review the current cart before trying again.'))
+  })
+
+  it('blocks a new order from stale in-memory items after the persisted cart was removed', async () => {
+    await mount()
+    saved.delete('shoe-commerce:cart:v2:owner')
+    await click('Check price & availability')
+    await click('Confirm total & create order')
+    expect(api.cartCheckout).not.toHaveBeenCalled()
+    expect(text(root)).toContain(t('Checkout or cart changed in another tab. Review the current cart before trying again.'))
+  })
+})
+
+describe('promotion campaigns', () => {
+  const asOf = '2099-01-01T00:00:00Z'
+  const usage = { claimed: 0, revoked: 0, reserved: 0, redeemed: 0, released: 0, paidAppliedOrders: 0, discountGranted: 0 }
+  function draft(familyId: string, name: string, acquisitionMode: PromotionRule['acquisitionMode']): PromotionRule {
+    return { id: familyId + '-draft', familyId, name, acquisitionMode, revisionNumber: 1, status: 'DRAFT',
+      layer: acquisitionMode === 'AUTOMATIC' ? 'ITEM' : 'ORDER_AUTOMATIC',
+      effectType: acquisitionMode === 'AUTOMATIC' ? 'ITEM_FIXED' : 'ORDER_FIXED',
+      fixedAmount: 10000, priority: 1, validFrom: asOf, publiclyDiscoverable: acquisitionMode === 'CLAIMABLE',
+      productIds: acquisitionMode === 'AUTOMATIC' ? [A] : [] }
+  }
+  function campaign(rule: PromotionRule): PromotionCampaign {
+    return { familyId: rule.familyId, state: 'DRAFT', asOf, acquisitionMode: rule.acquisitionMode,
+      normalizedCode: null, publiclyDiscoverable: rule.publiclyDiscoverable, currentPublished: null,
+      drafts: [rule], revisions: [rule], targetProducts: [], usage }
+  }
+
+  it('warns about an unsellable target when publishing a saved draft', async () => {
+    const rule = draft('items', 'Item campaign', 'AUTOMATIC')
+    vi.spyOn(operationsApi, 'promotionCampaigns').mockResolvedValue({ asOf, items: [campaign(rule)] })
+    vi.spyOn(operationsApi, 'promotionProducts').mockResolvedValue([
+      { id: A, name: 'Unavailable shoe', category: null, publishedVariantCount: 1, minimumAmount: 100000, sellable: false },
+    ])
+    await mount(promotionsComponent, '/operations/promotions')
+    await click('Publish')
+    const dialog = find(root, node => node.tag === 'dialog')!
+    expect(text(dialog)).toContain('1 targeted products are not currently sellable.')
+  })
+
+  it.each([false, true])('refreshes usage after revocation (switch campaign: %s)', async switchCampaign => {
+    const original = { ...campaign(draft('original', 'Original campaign', 'CLAIMABLE')),
+      usage: { ...usage, claimed: 1 } }
+    const other = { ...campaign(draft('other', 'Other campaign', 'CLAIMABLE')), usage: { ...usage, claimed: 7 } }
+    const claim: ManagedVoucherClaim = { claimId: 'claimed-id', familyId: 'original', claimedRevisionId: 'original-draft',
+      customerId: 'claim-owner', customerLogin: 'claim-owner@example.test', claimStatus: 'CLAIMED', claimedAt: asOf,
+      revokedAt: null, reserved: 0, redeemed: 0, released: 0 }
+    const revoked = { ...claim, claimStatus: 'REVOKED' as const, revokedAt: asOf }
+    const response = deferred<typeof revoked>()
+    let revokedOnServer = false
+    vi.spyOn(operationsApi, 'promotionCampaigns').mockResolvedValue({ asOf, items: [original, other] })
+    vi.spyOn(operationsApi, 'promotionProducts').mockResolvedValue([])
+    const refresh = vi.spyOn(operationsApi, 'promotionCampaign')
+      .mockResolvedValue({ ...original, usage: { ...usage, revoked: 1 } })
+    const claims = vi.spyOn(operationsApi, 'promotionClaims').mockImplementation(async family => ({
+      items: family === 'original' ? [revokedOnServer ? revoked : claim] : [], hasNext: false, page: 0, size: 20,
+    }))
+    vi.spyOn(operationsApi, 'revokeVoucherClaim').mockReturnValue(response.promise)
+    await mount(promotionsComponent, '/operations/promotions')
+
+    const claimCount = () => {
+      const usageLedger = find(root, node => node.props.class === 'usage-ledger')!
+      const label = find(usageLedger, node => node.tag === 'dt' && text(node) === 'Claims')!
+      return text(find(label.parent!, node => node.tag === 'dd')!)
+    }
+    const selectCampaign = async (name: string) => {
+      const button = find(root, node => node.tag === 'button' && text(node).startsWith(name))!
+      ;(button.props.onClick as () => void)()
+      await settle()
+    }
+
+    expect(claimCount()).toBe('1')
+    await click('Revoke')
+    const dialog = find(root, node => node.props['aria-labelledby'] === 'revoke-dialog-title')!
+    const confirm = find(dialog, node => node.tag === 'button' && text(node) === 'Revoke')!
+    ;(confirm.props.onClick as () => void)()
+    if (switchCampaign) {
+      await selectCampaign('Other campaign')
+      const publish = find(root, node => node.tag === 'button' && text(node) === 'Publish')!
+      expect(publish.props.disabled).toBe(true)
+      ;(publish.props.onClick as () => void)()
+      await settle()
+      expect(find(root, node => node.props['aria-labelledby'] === 'promotion-dialog-title')).toBeUndefined()
+    }
+    revokedOnServer = true
+    response.resolve(revoked)
+    await settle()
+
+    expect(refresh).toHaveBeenCalledExactlyOnceWith('original')
+    if (switchCampaign) {
+      expect(claimCount()).toBe('7')
+      expect(find(root, node => node.tag === 'button' && text(node) === 'Publish')?.props.disabled).toBe(false)
+      expect(claims.mock.calls.map(([family]) => family)).toEqual(['original', 'other'])
+      await selectCampaign('Original campaign')
+    } else {
+      expect(claims.mock.calls.map(([family]) => family)).toEqual(['original', 'original'])
+    }
+    expect(claimCount()).toBe('0')
+    const claimLedger = find(root, node => node.props.class === 'claim-ledger')!
+    expect(text(claimLedger)).toContain('REVOKED')
+  })
+
+  it('keeps a late claim result out of the selected campaign ledger', async () => {
+    const old = deferred<{ items: ManagedVoucherClaim[]; hasNext: boolean; page: number; size: number }>()
+    const claim = (familyId: string): ManagedVoucherClaim => ({ claimId: familyId + '-claim', familyId,
+      claimedRevisionId: familyId + '-draft', customerId: familyId + '-customer', customerLogin: familyId + '@example.test',
+      claimStatus: 'CLAIMED', claimedAt: asOf, revokedAt: null, reserved: 0, redeemed: 0, released: 0 })
+    vi.spyOn(operationsApi, 'promotionCampaigns').mockResolvedValue({ asOf, items: [
+      campaign(draft('older', 'Older campaign', 'CLAIMABLE')), campaign(draft('current', 'Current campaign', 'CLAIMABLE')),
+    ] })
+    vi.spyOn(operationsApi, 'promotionProducts').mockResolvedValue([])
+    vi.spyOn(operationsApi, 'promotionClaims').mockImplementation(familyId =>
+      familyId === 'older' ? old.promise : Promise.resolve({ items: [claim('current')], hasNext: false, page: 0, size: 20 }))
+    await mount(promotionsComponent, '/operations/promotions')
+    const nextCampaign = find(root, node => node.tag === 'button' && text(node).startsWith('Current campaign'))!
+    ;(nextCampaign.props.onClick as () => void)()
+    await settle()
+    expect(text(root)).toContain('current@example.test')
+    old.resolve({ items: [claim('older')], hasNext: false, page: 0, size: 20 })
+    await settle()
+    expect(text(root)).toContain('current@example.test')
+    expect(text(root)).not.toContain('older@example.test')
+  })
+})
+
+describe('POS scan', () => {
+  it('preserves the pair and entered tender after typing and submitting a rejected barcode', async () => {
+    vi.stubGlobal('Document', class {})
+    vi.stubGlobal('ShadowRoot', class {})
+    const register = { id: 'register', code: 'R1', locationId: 'shop', locationCode: 'SHOP',
+      locationName: 'Shop floor', branchId: 'branch' }
+    vi.spyOn(operationsApi, 'posRegisters').mockResolvedValue([register])
+    vi.spyOn(operationsApi, 'currentPosShift').mockResolvedValue({ id: 'shift', register, status: 'OPEN',
+      openedAt: '2099-01-01T00:00:00Z', expectedCash: 0, currency: 'VND' })
+    const barcode = vi.spyOn(operationsApi, 'posBarcode').mockResolvedValueOnce({
+      id: A, productName: 'Metro Runner', sku: 'RUN-42', size: '42', color: 'White',
+      lifecycleState: 'PUBLISHED', saleState: 'SELLABLE', priceVersionId: 'price', amount: 150000,
+      currency: 'VND', onHand: 2, reserved: 0, available: 2, registerId: register.id,
+      registerCode: register.code, locationId: register.locationId, locationCode: register.locationCode,
+      locationName: register.locationName,
+    }).mockRejectedValueOnce(new ApiError(404, 'POS_BARCODE_NOT_FOUND', 'Pair unavailable'))
+
+    await mount(posComponent, '/operations/pos')
+    const scan = find(root, node => node.props.id === 'pos-lookup')!
+    const form = find(root, node => node.props.class === 'sku-search')!
+    async function submitBarcode(value: string) {
+      ;(scan.props['onUpdate:modelValue'] as (value: string) => void)(value)
+      ;(scan.props.onInput as () => void)()
+      ;(form.props.onSubmit as (event: unknown) => void)({ preventDefault() {} })
+      await settle()
+    }
+
+    await submitBarcode('valid-code')
+    await click('Exact amount')
+    const saleButton = find(root, node => node.tag === 'button' && text(node) === t('Complete cash sale'))!
+    expect(saleButton.props.disabled).toBe(false)
+    await submitBarcode('unknown-code')
+    expect(barcode).toHaveBeenLastCalledWith('shift', 'unknown-code')
+    expect(text(root)).toContain('RUN-42')
+    expect(find(root, node => node.props.role === 'alert')).toBeDefined()
+    expect(saleButton.props.disabled).toBe(false)
+    expect(find(root, node => node.props.id === 'cash-status')?.props['data-status']).toBe('ready')
   })
 })
 
@@ -1037,19 +1628,46 @@ describe('district request ownership', () => {
     expect(text(root)).not.toContain('District A')
   })
 
+  it('restores the source district after loading the options for a shipping revision', async () => {
+    vi.stubGlobal('Document', class {})
+    vi.stubGlobal('ShadowRoot', class {})
+    vi.stubGlobal('window', { ...window, scrollTo: vi.fn() })
+    const districts = deferred<GeoReference[]>()
+    const rule = { id: 'rule-a', familyId: 'family-a', revisionNumber: 1, status: 'PUBLISHED' as const,
+      originScope: 'GLOBAL' as const, provinceCode: 'A', districtCode: 'A-1', zoneCode: 'LOCAL_CORE' as const,
+      feeAmount: 30000, priority: 1, validFrom: '2099-01-01T00:00:00Z' }
+    vi.spyOn(operationsApi, 'shippingRules').mockResolvedValue([rule])
+    vi.spyOn(operationsApi, 'shippingLocations').mockResolvedValue([])
+    vi.spyOn(api, 'provinces').mockResolvedValue(provinces)
+    vi.spyOn(api, 'districts').mockReturnValue(districts.promise)
+    const create = vi.spyOn(operationsApi, 'createShippingRule').mockResolvedValue({ ...rule, status: 'DRAFT' })
+    await mount(shippingRulesComponent, '/operations/shipping')
+    await click('Create new revision')
+    const form = find(root, node => node.tag === 'form' && node.props.class === 'report-controls')!
+    const submit = () => (form.props.onSubmit as (event: unknown) => void)({ preventDefault() {} })
+    submit()
+    expect(create).not.toHaveBeenCalled()
+    districts.resolve([{ code: 'A-1', label: 'District A' }])
+    await settle()
+    submit()
+    await settle()
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ familyId: 'family-a', revisionNumber: 2,
+      provinceCode: 'A', districtCode: 'A-1' }))
+  })
+
   it('keeps Shipping Rules loading and error state owned by the newest province request', async () => {
     const oldRequest = deferred<GeoReference[]>(), currentRequest = deferred<GeoReference[]>()
-    vi.spyOn(api, 'shippingRules').mockResolvedValue([])
+    vi.spyOn(operationsApi, 'shippingRules').mockResolvedValue([])
     vi.spyOn(api, 'provinces').mockResolvedValue(provinces)
-    vi.spyOn(api, 'shippingLocations').mockResolvedValue([])
+    vi.spyOn(operationsApi, 'shippingLocations').mockResolvedValue([])
     vi.spyOn(api, 'districts').mockImplementation(code => code === 'A' ? oldRequest.promise : currentRequest.promise)
     await mount(shippingRulesComponent, '/operations/shipping')
     const provinceLabel = find(root, target => target.tag === 'label' && text(target).startsWith(t('Province / city')))!
-    const districtLabel = find(root, target => target.tag === 'label' && text(target).startsWith(t('District')))!
+    const districtLabel = find(root, target => target.tag === 'label' && text(target).startsWith(t('Delivery area')))!
     const province = find(provinceLabel, target => target.tag === 'select')!
     const district = find(districtLabel, target => target.tag === 'select')!
-    ;(province.props['onUpdate:modelValue'] as (value: string) => void)('A'); await settle()
-    ;(province.props['onUpdate:modelValue'] as (value: string) => void)('B'); await settle()
+    ;(province.props.onChange as (event: unknown) => void)({ target: { value: 'A' } }); await settle()
+    ;(province.props.onChange as (event: unknown) => void)({ target: { value: 'B' } }); await settle()
 
     oldRequest.reject(new Error('Old district failure')); await settle()
     expect(district.props.disabled).toBe(true)
@@ -1175,11 +1793,11 @@ describe('fitting product-detail interaction', () => {
 
     expect(text(root)).toContain(`${formatVnd(1111000)} – ${formatVnd(1333000)}`)
     expect(text(root)).toContain(t('Size and fit guide'))
+    expect(find(root, target => String(target.props.class).includes('color-option') && target.props['aria-pressed'] === true && text(target) === t('Chalk'))).toBeDefined()
     expect(find(root, target => String(target.props.class).includes('variant-option') && target.props['aria-pressed'] === true)).toBeUndefined()
-    const locked = find(root, target => target.tag === 'button' && text(target) === t('Choose a color first'))
+    const locked = find(root, target => target.tag === 'button' && text(target) === t('Choose a size to add'))
     expect(locked).toBeDefined()
     expect(locked!.props.disabled).toBe(true)
-    expect(text(root)).toContain(t('Choose a color before selecting a size.'))
   })
 
   it.each(['en', 'vi-VN'] as const)('uses generic localized gallery navigation in %s', async language => {
@@ -1415,10 +2033,6 @@ describe('fitting product-detail interaction', () => {
     expect(cart.items).toHaveLength(0)
 
     await click('Apply EU {size}'.replace('{size}', '40'))
-    expect(find(root, target => String(target.props.class).includes('variant-option') && target.props['aria-pressed'] === true)).toBeUndefined()
-    const chooseChalk = find(root, target => target.tag === 'button' && text(target) === t('Choose {color}', { color: t('Chalk') }))!
-    ;(chooseChalk.props.onClick as () => void)()
-    await settle()
     expect(text(root)).toContain('Size 40 · Chalk')
     expect(cart.items).toHaveLength(0)
   })
@@ -1500,8 +2114,8 @@ describe('fitting product-detail interaction', () => {
 
     expect(vi.mocked(api.fitAnalysis).mock.calls[0].slice(0, 3)).toEqual(['fit-product', expect.anything(), 'Ink'])
     expect(text(root)).toContain('EU 40')
-    expect(text(root)).toContain(t('Strong photo quality'))
-    expect(text(root)).toContain(t('Alternative size: EU {size}', { size: '41' }))
+    expect(text(root)).toContain(t('Good photo quality'))
+    expect(text(root)).toContain(t('Choose EU {size} instead', { size: '41' }))
     expect(text(root)).toContain(t('Recommended size is unavailable in the selected color.'))
     expect(cart.items).toHaveLength(0)
 
@@ -1526,6 +2140,13 @@ describe('fitting product-detail interaction', () => {
     await settle()
     expect(text(root)).toContain('Size 41 · Chalk')
     expect(cart.items).toHaveLength(1)
+
+    await click('Ink')
+    await (find(root, target => target.tag === 'button' && text(target) === t('Select EU {size}', { size: '40' }))!.props.onClick as () => void)()
+    await settle()
+    const selectionPanel = find(root, target => target.props.class === 'selection-panel')!
+    expect(find(selectionPanel, target => String(target.props.class).includes('fit-selection-notice'))).toBeDefined()
+    expect(find(selectionPanel, target => target.props.class === 'option-recovery')).toBeDefined()
   })
 
   it('does not show a photo result after the customer closes the pending analysis', async () => {
@@ -1545,7 +2166,7 @@ describe('fitting product-detail interaction', () => {
     expect(find(root, target => target.props.id === 'fit-step-heading')).toBeUndefined()
   })
 
-  it('labels MEDIUM only as a usable image estimate rather than fit probability', async () => {
+  it('keeps photo quality in collapsed details and the sizing caveat visible', async () => {
     vi.spyOn(api, 'product').mockResolvedValue(fitProduct)
     vi.spyOn(api, 'fitAnalysis').mockResolvedValue({ ...fitSuccess, analysisConfidence: 'MEDIUM' })
     await mount(productComponent, '/products/fit-product')
@@ -1553,8 +2174,11 @@ describe('fitting product-detail interaction', () => {
     await chooseImage()
     await click('Use this photo')
 
-    expect(text(root)).toContain(t('Usable image estimate'))
-    expect(text(root)).toContain(t('This describes image quality, not the probability that the shoe will fit.'))
+    const details = find(root, target => target.tag === 'details' && target.props.class === 'fit-photo-details')!
+    expect(details.props.open).toBeUndefined()
+    expect(text(details)).toContain(t('About this estimate'))
+    expect(text(details)).toContain(t('Usable photo quality'))
+    expect(text(root)).toContain(t('Photo-based estimate. Fit may vary.'))
     expect(text(root)).not.toContain('%')
   })
 
@@ -1567,14 +2191,10 @@ describe('fitting product-detail interaction', () => {
     await click('Use this photo')
 
     expect(find(root, target => String(target.props.class).includes('variant-option') && target.props['aria-pressed'] === true)).toBeUndefined()
-    expect(find(root, target => target.tag === 'button' && text(target) === t('Choose a color first'))?.props.disabled).toBe(true)
+    expect(find(root, target => target.tag === 'button' && text(target) === t('Choose a size to add'))?.props.disabled).toBe(true)
 
     const accept = find(root, target => target.tag === 'button' && text(target).startsWith('Select EU'))!
     ;(accept.props.onClick as () => void)()
-    await settle()
-    expect(find(root, target => target.tag === 'button' && text(target) === t('Choose a color first'))?.props.disabled).toBe(true)
-    const chooseChalk = find(root, target => target.tag === 'button' && text(target) === t('Choose {color}', { color: t('Chalk') }))!
-    ;(chooseChalk.props.onClick as () => void)()
     await settle()
     expect(text(root)).toContain('Size 40 · Chalk')
     expect(find(root, target => target.tag === 'button' && text(target) === t('Add to cart'))?.props.disabled).not.toBe(true)
@@ -1592,7 +2212,7 @@ describe('fitting product-detail interaction', () => {
 
   it.each([
     'REFERENCE_NOT_FOUND', 'REFERENCE_CLIPPED', 'EXCESSIVE_PERSPECTIVE', 'IMAGE_TOO_BLURRY',
-    'FOOT_NOT_FOUND', 'FOOT_PARTIAL', 'IMPLAUSIBLE_MEASUREMENT', 'ANALYSIS_INSUFFICIENT', 'FIT_PROFILE_OUT_OF_RANGE',
+    'FOOT_NOT_FOUND', 'FOOT_PARTIAL', 'IMPLAUSIBLE_MEASUREMENT', 'ANALYSIS_INSUFFICIENT',
   ])('keeps RETAKE %s non-selectable with retry and quick-guidance recovery', async retakeReason => {
     vi.spyOn(api, 'product').mockResolvedValue(fitProduct)
     vi.spyOn(api, 'fitAnalysis').mockResolvedValue({ status: 'RETAKE', retakeReason, availableColors: [] })
@@ -1608,10 +2228,742 @@ describe('fitting product-detail interaction', () => {
     expect(text(root)).toContain(t('What EU size do you usually wear?'))
   })
 
+  it('explains out-of-range measurements honestly without asking to retake a clearer photo', async () => {
+    vi.spyOn(api, 'product').mockResolvedValue(fitProduct)
+    vi.spyOn(api, 'fitAnalysis').mockResolvedValue({ status: 'RETAKE', retakeReason: 'FIT_PROFILE_OUT_OF_RANGE', availableColors: [] })
+    await mount(productComponent, '/products/fit-product')
+    await openPhotoPicker()
+    await chooseImage()
+    await click('Use this photo')
+    expect(text(root)).toContain(t('Measurement outside this model profile'))
+    expect(text(root)).not.toContain(t('Try a clearer photo'))
+    expect(text(root)).toContain(t('Use my usual size instead'))
+    expect(text(root)).toContain(t('Retake photo'))
+    expect(text(root)).not.toContain('Select EU')
+  })
+
   it('does not offer a generic fitting flow for a product without a complete profile', async () => {
     vi.spyOn(api, 'product').mockResolvedValue({ ...fitProduct, fitSupported: false })
     await mount(productComponent, '/products/fit-product')
     expect(text(root)).toContain(t('This shoe model does not have a supported fit profile yet.'))
     expect(find(root, target => target.tag === 'button' && text(target) === t('Find my size'))).toBeUndefined()
+  })
+})
+
+describe('global storefront customer experience fixes', () => {
+  it('renders productName instead of raw SKU in CommerceItems when provided', async () => {
+    const namedOrder = {
+      ...order,
+      id: 'named-order',
+      orderReference: 'SC-NAMED1',
+      locationName: 'Sales floor',
+      locationCode: 'FLOOR',
+      itemCount: 1,
+      currency: 'VND',
+      deliveryFeeAmount: 0,
+      merchandiseAmount: 1290000,
+      merchandiseDiscountAmount: 0,
+      shippingDiscountAmount: 0,
+      adjustments: [],
+      fulfillmentType: 'PICKUP',
+      pickupStatus: 'PENDING_PAYMENT',
+      cancellationEligible: false,
+      createdAt: '2026-10-01T00:00:00Z',
+      items: [{
+        id: 'line-1', reservationId: 'res-1', priceVersionId: 'p1', variantId: A,
+        sku: 'DEMO-LR-41', size: '41', color: 'Grey / White', locationId: 'location',
+        quantity: 1, unitPriceAmount: 1290000, totalAmount: 1290000, productName: 'Lite Runner',
+      }],
+    } as unknown as Order
+    vi.spyOn(api, 'order').mockResolvedValue(namedOrder)
+    await mount(orderComponent, '/orders/named-order')
+    expect(text(root)).toContain('Lite Runner')
+    expect(text(root)).not.toContain('DEMO-LR-41')
+  })
+
+  it('allows cancelling an unpaid PENDING_PAYMENT order directly via api.cancelOrder', async () => {
+    const unpaidOrder = {
+      ...order,
+      id: 'unpaid-1',
+      orderReference: 'SC-UNPAID1',
+      locationName: 'Sales floor',
+      locationCode: 'FLOOR',
+      itemCount: 1,
+      currency: 'VND',
+      deliveryFeeAmount: 0,
+      merchandiseAmount: 1290000,
+      merchandiseDiscountAmount: 0,
+      shippingDiscountAmount: 0,
+      adjustments: [],
+      fulfillmentType: 'PICKUP',
+      status: 'PENDING_PAYMENT',
+      pickupStatus: 'PENDING_PAYMENT',
+      cancellationEligible: false,
+      createdAt: '2026-10-01T00:00:00Z',
+    } as unknown as Order
+    const cancelledOrder = { ...unpaidOrder, status: 'CANCELLED', pickupStatus: 'CANCELLED' } as unknown as Order
+    vi.spyOn(api, 'order').mockResolvedValueOnce(unpaidOrder).mockResolvedValueOnce(cancelledOrder)
+    const cancelSpy = vi.spyOn(api, 'cancelOrder').mockResolvedValue(cancelledOrder)
+
+    await mount(orderComponent, '/orders/unpaid-1')
+    expect(find(root, target => target.tag === 'button' && text(target) === t('Cancel unpaid order'))).toBeDefined()
+    await click('Cancel unpaid order')
+    expect(text(root)).toContain(t('Cancel unpaid order {reference}?', { reference: 'SC-UNPAID1' }))
+    await click('Yes, cancel order')
+    expect(cancelSpy).toHaveBeenCalledWith('unpaid-1')
+    expect(text(root)).toContain(t('Order cancelled'))
+  })
+
+  it.each(['CANCEL', 'RETRY_VOID'] as const)('resumes a saved refund confirmation with its %s command key', async action => {
+    const paid = {
+      ...order, id: 'refund-order', locationName: 'Sales floor', itemCount: 1, currency: 'VND',
+      fulfillmentType: 'PICKUP', status: 'PAID', pickupStatus: 'READY_FOR_PICKUP',
+      cancellationEligible: true, createdAt: '2026-10-01T00:00:00Z',
+    } as Order
+    const processing = { ...paid, status: 'CANCELLED', pickupStatus: 'CANCELLATION_PROCESSING',
+      cancellationEligible: false, financialVoidStatus: 'PROCESSING' } as Order
+    const first = action === 'CANCEL' ? paid : { ...processing, financialVoidStatus: 'FAILED_RETRYABLE' } as Order
+    vi.spyOn(api, 'order').mockResolvedValueOnce(first).mockResolvedValueOnce(processing).mockResolvedValueOnce(processing)
+      .mockResolvedValue({ ...processing, financialVoidStatus: 'SUCCEEDED' })
+    const cancel = vi.spyOn(api, 'cancelConfirmed')
+    const retry = vi.spyOn(api, 'retryVoid')
+    const failure = new ApiError(503, 'CONCURRENCY_RETRY_REQUIRED', 'Contended')
+    cancel.mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce({ financialVoid: { status: 'PROCESSING' } } as Awaited<ReturnType<typeof api.cancelConfirmed>>)
+      .mockResolvedValue({ financialVoid: { status: 'SUCCEEDED' } } as Awaited<ReturnType<typeof api.cancelConfirmed>>)
+    retry.mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce({ status: 'PROCESSING' } as Awaited<ReturnType<typeof api.retryVoid>>)
+      .mockResolvedValue({ status: 'SUCCEEDED' } as Awaited<ReturnType<typeof api.retryVoid>>)
+    await mount(orderComponent, '/orders/refund-order')
+
+    if (action === 'CANCEL') {
+      await click('Cancel before pickup')
+      await click('Yes, cancel order')
+    } else {
+      await click('Retry VNPAY refund')
+      await click('Refresh status')
+    }
+    await click('Resume refund confirmation')
+    await click('Resume refund confirmation')
+
+    const command = action === 'CANCEL' ? cancel : retry
+    expect(command).toHaveBeenCalledTimes(3)
+    expect(command.mock.calls[1]).toEqual(command.mock.calls[0])
+    expect(command.mock.calls[2]).toEqual(command.mock.calls[0])
+    expect(action === 'CANCEL' ? retry : cancel).not.toHaveBeenCalled()
+    expect(find(root, target => target.tag === 'button' && text(target) === t('Resume refund confirmation'))).toBeUndefined()
+  })
+
+  it('preserves guest delivery area across sign-in and consumes the draft once restored', async () => {
+    const sessionStore = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => sessionStore.get(key) ?? null,
+      setItem: (key: string, value: string) => sessionStore.set(key, value),
+      removeItem: (key: string) => sessionStore.delete(key),
+    })
+    vi.spyOn(api, 'provinces').mockResolvedValue([{ code: '79', label: 'TP.HCM' }])
+    vi.spyOn(api, 'districts').mockResolvedValue([{ code: '760', label: 'Quận 1' }])
+    vi.spyOn(api, 'wards').mockResolvedValue([{ code: '26740', label: 'Phường Bến Nghé' }])
+
+    session.account = undefined
+    cart.owner = null
+    await mount(cartComponent, '/cart')
+    await click('Estimate delivery before signing in')
+    ;(find(root, target => target.props.id === 'delivery-province')!.props.onChange as (event: unknown) => void)({ target: { value: '79' } })
+    await settle()
+    ;(find(root, target => target.props.id === 'delivery-district')!.props.onChange as (event: unknown) => void)({ target: { value: '760' } })
+    await settle()
+    ;(find(root, target => target.props.id === 'delivery-ward')!.props.onChange as (event: unknown) => void)({ target: { value: '26740' } })
+    await settle()
+    await click('Sign in to see your current total')
+    expect(sessionStore.get('shoe-commerce:guest-delivery-area')).toContain('"wardCode":"26740"')
+    app.unmount()
+
+    session.account = { accountId: 'owner', login: 'customer', roles: [], permissions: ['ORDER_PLACE'] }
+    cart.owner = 'owner'
+    await mount(cartComponent, '/cart')
+    expect((find(root, target => target.tag === 'input' && target.props.value === 'DELIVERY')!.props.checked)).toBe(true)
+    expect(find(root, target => target.props.id === 'delivery-province')!.props.value).toBe('79')
+    expect(find(root, target => target.props.id === 'delivery-district')!.props.value).toBe('760')
+    expect(find(root, target => target.props.id === 'delivery-ward')!.props.value).toBe('26740')
+    expect(sessionStore.has('shoe-commerce:guest-delivery-area')).toBe(false)
+    expect(sessionStore.get('shoe-commerce:delivery-draft:owner')).toContain('"wardCode":"26740"')
+    app.unmount()
+
+    await mount(cartComponent, '/cart')
+    expect((find(root, target => target.tag === 'input' && target.props.value === 'DELIVERY')!.props.checked)).toBe(true)
+    ;(find(root, target => target.tag === 'input' && target.props.value === 'PICKUP')!.props.onChange as () => void)()
+    await settle()
+    expect(sessionStore.has('shoe-commerce:delivery-draft:owner')).toBe(false)
+    app.unmount()
+
+    await mount(cartComponent, '/cart')
+    expect((find(root, target => target.tag === 'input' && target.props.value === 'PICKUP')!.props.checked)).toBe(true)
+  })
+
+  it('resolves compound color swatches and renders posed lookbook preview on ProductView', async () => {
+    const compoundProduct: ProductDetail = {
+      ...fitProduct,
+      options: [
+        { color: 'White / Black', sizes: fitProduct.options[0].sizes },
+        { color: 'Brown Leather', sizes: fitProduct.options[0].sizes },
+      ],
+    }
+    vi.spyOn(api, 'product').mockResolvedValue(compoundProduct)
+    await mount(productComponent, '/products/fit-product')
+
+    const swatches = findAll(root, target => String(target.props.class).includes('color-swatch'))
+    expect(swatches).toHaveLength(2)
+    expect(String((swatches[0].props.style as Record<string, string>).background)).toContain('linear-gradient')
+    expect((swatches[1].props.style as Record<string, string>).backgroundColor).toBe('#6c4932')
+
+    const swatchBoard = find(root, target => String(target.props.class).includes('lookbook-swatch-board'))
+    expect(swatchBoard).toBeDefined()
+    expect(findAll(swatchBoard!, target => String(target.props.class).includes('lookbook-swatch-chip')).length).toBeGreaterThanOrEqual(3)
+    expect(find(root, target => target.tag === 'img' && String(target.props.src).includes('/products/outfit-'))).toBeUndefined()
+  })
+
+  it('displays EU size range on catalog cards and recognized EU size in search context', async () => {
+    vi.spyOn(api, 'storefrontHomepage').mockResolvedValue({ publishedRevisionId: null, publishedAt: null, sections: [] })
+    vi.spyOn(api, 'products').mockResolvedValue([])
+    vi.spyOn(api, 'discovery').mockResolvedValue({
+      query: '44',
+      results: [{
+        id: 'uh-1', name: 'Urban Hiker', category: 'Trail', collection: 'Trail Series',
+        featured: false, newArrival: true, campaignEligible: true, merchandisingRank: 11,
+        heroImage: '/products/urban-hiker.png', primaryImage: '/products/urban-hiker.png',
+        variantCount: 5, availableVariantCount: 5, fromAmount: 1890000,
+        presentation: null, evidence: null, fitSummary: null,
+        availableSizes: ['40', '41', '42', '43', '44'],
+      }],
+      suggestions: [],
+      interpreted: { colors: [], categories: [], maximumPrice: null, skuLookup: false, sizes: ['44'] },
+    })
+
+    await mount(catalogComponent, '/?q=44')
+    expect(text(root)).toContain('EU 40–44')
+    expect(text(root)).toContain('Matched: EU 44')
+  })
+
+  it('shows the minimum 12-character password hint on RegisterView', async () => {
+    await mount(registerComponent, '/register')
+    expect(text(root)).toContain('At least 12 characters.')
+  })
+
+  it('renders active promotion badge and discounted price on CatalogView and ProductView', async () => {
+    const promo = {
+      name: 'Court Weekend', effectType: 'ITEM_PERCENT',
+      percentageValue: 10, fixedAmount: null, discountedFromAmount: 1341000,
+    }
+    vi.spyOn(api, 'storefrontHomepage').mockResolvedValue({ publishedRevisionId: null, publishedAt: null, sections: [] })
+    vi.spyOn(api, 'products').mockResolvedValue([{
+      id: 'cc-1', name: 'Court Classic', category: 'Court', collection: 'Court Originals',
+      featured: true, newArrival: false, campaignEligible: true, merchandisingRank: 1,
+      heroImage: '/products/court-classic.png', primaryImage: '/products/court-classic.png',
+      variantCount: 4, availableVariantCount: 3, fromAmount: 1490000,
+      presentation: null, evidence: null, fitSummary: null,
+      availableSizes: ['39', '40', '41'], activePromotion: promo,
+    }])
+    await mount(catalogComponent, '/')
+    expect(text(root)).toContain('-10%')
+    expect(text(root)).toContain('1,341,000')
+    expect(text(root)).toContain('1,490,000')
+    app.unmount()
+
+    vi.spyOn(api, 'product').mockResolvedValue({
+      ...fitProduct,
+      pricing: { state: 'SINGLE', minimumAmount: 1490000, maximumAmount: 1490000, currency: 'VND' },
+      activePromotion: promo,
+    })
+    await mount(productComponent, '/products/fit-product')
+    expect(text(root)).toContain('1,341,000')
+    expect(text(root)).toContain('1,490,000')
+    expect(text(root)).toContain('Court Weekend')
+  })
+
+  it('renders live free shipping progress bar only when relevant and unlocks when threshold is met in CartView', async () => {
+    vi.spyOn(api, 'shippingBenefits').mockResolvedValue({ freeShippingThreshold: 1500000, promotionName: 'Free shipping over 1.5M' })
+    cart.items = [{
+      productId: 'cc-1', productName: 'Court Classic', variantId: A, sku: 'DEMO-CC-40',
+      size: '40', color: 'White / Black', image: null, amount: 1200000, currency: 'VND', quantity: 1,
+    }]
+    await mount(cartComponent, '/cart')
+    expect(text(root)).not.toContain('Add 300,000\u00a0₫ more for free delivery')
+
+    const deliveryRadio = find(root, target => target.tag === 'input' && target.props.value === 'DELIVERY')!
+    ;(deliveryRadio.props.onChange as () => void)()
+    await settle()
+    expect(text(root)).toContain('Add 300,000\u00a0₫ more for free delivery')
+    expect(text(root)).toContain('Browse available offers')
+    app.unmount()
+
+    session.account = undefined
+    cart.owner = null
+    cart.items = [{
+      productId: 'cc-1', productName: 'Court Classic', variantId: A, sku: 'DEMO-CC-40',
+      size: '40', color: 'White / Black', image: null, amount: 1600000, currency: 'VND', quantity: 1,
+    }]
+    await mount(cartComponent, '/cart')
+    expect(text(root)).toContain('Eligible for free delivery!')
+  })
+
+  it('shows discounted preview prices on mobile purchase bar, cart preview, and discounted catalog sort without mutating base quote comparison', async () => {
+    const promo = {
+      name: 'Court Weekend', effectType: 'ITEM_PERCENT',
+      percentageValue: 10, fixedAmount: null, discountedFromAmount: 1341000,
+    }
+    vi.spyOn(api, 'product').mockResolvedValue({
+      ...fitProduct,
+      id: 'cc-1',
+      name: 'Court Classic',
+      pricing: { state: 'SINGLE', minimumAmount: 1490000, maximumAmount: 1490000, currency: 'VND' },
+      variants: [
+        { id: 'cc-40', sku: 'DEMO-CC-40', size: '40', color: 'Chalk', availability: 'AVAILABLE', amount: 1490000 },
+      ],
+      options: [{ color: 'Chalk', sizes: [{ size: '40', variantId: 'cc-40', sku: 'DEMO-CC-40', availability: 'AVAILABLE', amount: 1490000, availableAlternativeColors: [] }] }],
+      activePromotion: promo,
+    })
+    cart.items = []
+    await mount(productComponent, '/products/fit-product?variant=cc-40')
+    const sticky = find(root, target => target.props.class === 'mobile-purchase-bar')!
+    expect(text(sticky)).toContain('1,341,000')
+    expect(text(sticky)).toContain('1,490,000')
+
+    await click('Add to cart')
+    expect(cart.items[0].amount).toBe(1490000)
+    expect(cart.items[0].previewDiscountedAmount).toBe(1341000)
+    app.unmount()
+
+    await mount(cartComponent, '/cart')
+    expect(text(root)).toContain('1,341,000')
+    expect(text(root)).toContain('1,490,000')
+    app.unmount()
+
+    vi.spyOn(api, 'storefrontHomepage').mockResolvedValue({ publishedRevisionId: null, publishedAt: null, sections: [] })
+    vi.spyOn(api, 'products').mockResolvedValue([
+      {
+        id: 'expensive-base-discounted', name: 'Discounted Shoe', category: 'Court', collection: null,
+        featured: false, newArrival: false, campaignEligible: false, merchandisingRank: 1,
+        heroImage: null, primaryImage: null, variantCount: 1, availableVariantCount: 1, fromAmount: 1490000,
+        presentation: null, evidence: null, fitSummary: null, activePromotion: promo,
+      },
+      {
+        id: 'cheaper-base', name: 'Regular Shoe', category: 'Everyday', collection: null,
+        featured: false, newArrival: false, campaignEligible: false, merchandisingRank: 2,
+        heroImage: null, primaryImage: null, variantCount: 1, availableVariantCount: 1, fromAmount: 1390000,
+        presentation: null, evidence: null, fitSummary: null, activePromotion: null,
+      },
+    ])
+    await mount(catalogComponent, '/?view=all')
+    const sortSelect = find(root, target => target.props.id === 'catalog-sort')!
+    ;(sortSelect.props.onChange as (event: unknown) => void)({ target: { value: 'price-asc' } })
+    await settle()
+    const cardTitles = findAll(root, target => target.tag === 'h3').map(node => text(node))
+    expect(cardTitles.indexOf('Discounted Shoe')).toBeLessThan(cardTitles.indexOf('Regular Shoe'))
+  })
+
+  it('loads pickup branches only for a selection and ignores late responses after a size change', async () => {
+    vi.spyOn(api, 'product').mockResolvedValue(fitProduct)
+    const branch = { branchId: 'a', name: 'Central', available: true, opensAt: '09:00', closesAt: '21:00', openNow: true, preparationMinutes: { min: 30, max: 60 } }
+    let finish!: (rows: typeof branch[]) => void
+    const check = vi.spyOn(api, 'pickupBranches')
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([branch, { ...branch, branchId: 'b', name: 'West', available: false, preparationMinutes: null }])
+    const router = await mount(productComponent, '/products/fit-product')
+    expect(check).not.toHaveBeenCalled()
+    await router.push('/products/fit-product?variant=chalk-40')
+    await settle()
+    expect(text(root)).toContain(t('Checking branches…'))
+    await router.push('/products/fit-product?variant=chalk-41')
+    await settle()
+    expect(check.mock.calls[0][2].aborted).toBe(true)
+    expect(text(root)).toContain(t('Could not check branch availability.'))
+    await click('Try again')
+    expect(check).toHaveBeenLastCalledWith(fitProduct.id, 'chalk-41', expect.any(AbortSignal))
+    finish([{ ...branch, name: 'Old branch' }])
+    await settle()
+    const stock = text(find(root, target => target.props.class === 'branch-stock')!)
+    expect(stock).toContain('Central')
+    expect(stock).toContain('09:00–21:00')
+    expect(stock).toContain('30–60')
+    expect(stock).toContain(t('Sold out'))
+    expect(stock).not.toContain('Old branch')
+  })
+
+  it('allows clicking an unavailable size on ProductView to reveal alternative colors while keeping add disabled', async () => {
+    vi.spyOn(api, 'product').mockResolvedValue(fitProduct)
+    await mount(productComponent, '/products/fit-product?variant=chalk-40')
+    await click('Ink')
+    await click('Chalk')
+    // Switch back to Ink where size 40 is unavailable without deep-linking 40.
+    vi.spyOn(api, 'product').mockResolvedValue(fitProduct)
+    app.unmount()
+    await mount(productComponent, '/products/fit-product')
+    await click('Ink')
+    const size40 = find(root, target => target.tag === 'button' && String(target.props.class).includes('variant-option') && text(target).includes('40'))!
+    expect(size40.props.disabled).toBeUndefined()
+    expect(size40.props['aria-disabled']).toBe('true')
+    ;(size40.props.onClick as () => void)()
+    await settle()
+    expect(text(root)).toContain(t('Available in {color}', { color: t('Chalk') }))
+    expect(find(root, target => target.tag === 'button' && text(target) === t('Size unavailable'))?.props.disabled).toBe(true)
+  })
+
+  it('displays pending payment reservation deadline on OrderStatusView', async () => {
+    const timedOrder = {
+      ...order,
+      id: 'timed-order',
+      orderReference: 'SC-TIMED1',
+      locationName: 'Sales floor',
+      locationCode: 'FLOOR',
+      itemCount: 1,
+      currency: 'VND',
+      deliveryFeeAmount: 0,
+      merchandiseAmount: 550000,
+      merchandiseDiscountAmount: 0,
+      shippingDiscountAmount: 0,
+      adjustments: [],
+      fulfillmentType: 'PICKUP',
+      status: 'PENDING_PAYMENT',
+      pickupStatus: 'PENDING_PAYMENT',
+      cancellationEligible: false,
+      createdAt: '2026-10-01T00:00:00Z',
+      reservationExpiresAt: '2026-10-01T00:15:00Z',
+    } as unknown as Order
+    vi.spyOn(api, 'order').mockResolvedValue(timedOrder)
+    await mount(orderComponent, '/orders/timed-order')
+    expect(text(root)).toContain('Your items are held until')
+  })
+
+  it('preserves signed-in delivery mode and area across offer hops, shows min spend in saved vouchers, and clarifies guest freeship before offers', async () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    })
+    try {
+      setLocale('en')
+      vi.spyOn(api, 'provinces').mockResolvedValue([{ code: '79', label: 'TP.HCM' }])
+      vi.spyOn(api, 'districts').mockResolvedValue([{ code: '760', label: 'Quận 1' }])
+      vi.spyOn(api, 'wards').mockResolvedValue([{ code: 'w1', label: 'Bến Nghé' }])
+      vi.spyOn(api, 'shippingBenefits').mockResolvedValue({ freeShippingThreshold: 1500000, promotionName: 'Free Ship 1.5M' })
+      vi.spyOn(api, 'shippingEstimate').mockResolvedValue({
+        currency: 'VND', calculatedAt: '2026-12-10T01:00:00Z',
+        merchandiseAmount: 1600000, shippingFeeAmount: 80000, estimatedTotalAmount: 1680000,
+      })
+
+      session.account = undefined
+      cart.owner = null
+      cart.items = [{
+        productId: 'cc-1', productName: 'Court Classic', variantId: A, sku: 'DEMO-CC-40',
+        size: '40', color: 'White / Black', image: null, amount: 1600000, currency: 'VND', quantity: 1,
+      }]
+      await mount(cartComponent, '/cart')
+      await click('Estimate delivery before signing in')
+      const select = (id: string, value: string) => {
+        const el = find(root, target => target.props.id === id)!
+        ;(el.props.onChange as (event: unknown) => void)({ target: { value } })
+      }
+      select('delivery-province', '79'); await settle()
+      select('delivery-district', '760'); await settle()
+      select('delivery-ward', 'w1'); await settle()
+      await click('Calculate estimate')
+      expect(text(root)).toContain('Eligible for free delivery after sign-in — estimate above is before offers.')
+      app.unmount()
+      store.clear()
+
+      session.account = { accountId: 'cust-1', login: 'customer', roles: ['CUSTOMER'], permissions: ['CATALOG_BROWSE', 'ORDER_PLACE'] }
+      cart.owner = 'cust-1'
+      vi.spyOn(api, 'savedVouchers').mockResolvedValue({
+        items: [{
+          claimId: 'claim-180', claimStatus: 'CLAIMED', claimedAt: '2026-12-01T00:00:00Z',
+          offerAvailability: 'AVAILABLE', termsAvailable: true,
+          offer: {
+            familyId: 'fam-180', acquisitionMode: 'CLAIMABLE', name: 'Deal 180K',
+            customerSummary: 'Save 180K', customerTerms: 'Min 1.6M',
+            effectType: 'ORDER_FIXED', fixedAmount: 180000, minimumSpendAmount: 1600000,
+            validFrom: '2026-12-01T00:00:00Z', claimable: true,
+          },
+        }],
+        page: 0, size: 20, hasNext: false,
+      })
+      vi.spyOn(api, 'voucherClaimState').mockResolvedValue({
+        familyId: 'fam-180', claimed: true, offerAvailability: 'AVAILABLE',
+        claim: { claimId: 'claim-180', familyId: 'fam-180', claimStatus: 'CLAIMED', claimedAt: '2026-12-01T00:00:00Z' },
+      })
+      await mount(cartComponent, '/cart')
+      ;(find(root, target => target.tag === 'input' && target.props.value === 'DELIVERY')!.props.onChange as () => void)()
+      await settle()
+      select('delivery-province', '79'); await settle()
+      select('delivery-district', '760'); await settle()
+      select('delivery-ward', 'w1'); await settle()
+      app.unmount()
+
+      await mount(cartComponent, '/cart?voucher=fam-180')
+      expect(find(root, target => target.props.id === 'delivery-province')?.props.value).toBe('79')
+      expect(find(root, target => target.props.id === 'delivery-district')?.props.value).toBe('760')
+      expect(find(root, target => target.props.id === 'delivery-ward')?.props.value).toBe('w1')
+      expect(text(root)).toContain('Deal 180K')
+      expect(text(root)).toContain('Min.')
+      expect(text(root)).toContain('1,600,000')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('sends preselected linked voucher on primary quote click, clears selectedClaim on Remove offer, and labels guest shipping subtotal before offers', async () => {
+    vi.spyOn(api, 'provinces').mockResolvedValue([{ code: '79', label: 'TP.HCM' }])
+    vi.spyOn(api, 'districts').mockResolvedValue([{ code: '760', label: 'Quận 1' }])
+    vi.spyOn(api, 'wards').mockResolvedValue([{ code: 'w1', label: 'Bến Nghé' }])
+    vi.spyOn(api, 'shippingEstimate').mockResolvedValue({
+      currency: 'VND', calculatedAt: '2026-12-10T01:00:00Z',
+      merchandiseAmount: 1600000, shippingFeeAmount: 80000, estimatedTotalAmount: 1680000,
+    })
+
+    session.account = undefined
+    cart.owner = null
+    await mount(cartComponent, '/cart')
+    await click('Estimate delivery before signing in')
+    ;(find(root, target => target.props.id === 'delivery-province')!.props.onChange as (e: unknown) => void)({ target: { value: '79' } }); await settle()
+    ;(find(root, target => target.props.id === 'delivery-district')!.props.onChange as (e: unknown) => void)({ target: { value: '760' } }); await settle()
+    ;(find(root, target => target.props.id === 'delivery-ward')!.props.onChange as (e: unknown) => void)({ target: { value: 'w1' } }); await settle()
+    await click('Calculate estimate')
+    expect(text(root)).toContain(t('Merchandise subtotal (before offers)'))
+    app.unmount()
+
+    session.account = { accountId: 'owner', login: 'customer', roles: [], permissions: ['ORDER_PLACE'] }
+    cart.owner = 'owner'
+    vi.spyOn(api, 'voucherClaimState').mockResolvedValue({
+      familyId: 'family-21', claimed: true, offerAvailability: 'AVAILABLE',
+      claim: { claimId: 'claim-21', familyId: 'family-21', claimStatus: 'CLAIMED', claimedAt: '2026-12-09T05:00:00Z' },
+    })
+    const appliedQuote: CartQuote = {
+      ...quote,
+      totalAmount: 500000,
+      adjustments: [{ name: 'Saved Deal 50K', layer: 'VOUCHER_SELECTED', amount: 50000, acquisitionMode: 'CLAIMABLE', claimId: 'claim-21' }],
+    }
+    vi.mocked(api.cartQuote).mockReset().mockResolvedValueOnce(appliedQuote).mockResolvedValueOnce(quote)
+
+    await mount(cartComponent, '/cart?voucher=family-21')
+    expect(find(root, target => target.props.id === 'saved-voucher')?.props.value).toBe('claim-21')
+    await click('Check price & availability')
+    expect(vi.mocked(api.cartQuote).mock.calls[0][2]).toEqual({ type: 'CLAIM', claimId: 'claim-21' })
+
+    await click('Remove offer')
+    expect(vi.mocked(api.cartQuote).mock.calls[1][2]).toEqual({ type: 'NONE' })
+    expect(find(root, target => target.props.id === 'saved-voucher')?.props.value).toBe('')
+  })
+
+  it('shows pickup details on paid PaymentResultView, Free shipping label in OrderPriceBreakdown, and support info on review', async () => {
+    const pickupOrder = {
+      ...order,
+      id: 'ord-pickup',
+      orderReference: 'SC-PK1',
+      status: 'PAID' as const,
+      pickupStatus: 'PAID_WAITING_PREPARATION' as const,
+      fulfillmentType: 'PICKUP' as const,
+      locationId: '14a4e131-1b19-3221-8962-0b024bb85bdd',
+      locationName: 'Sales floor',
+      locationCode: 'FLOOR',
+      merchandiseAmount: 550000,
+      merchandiseDiscountAmount: 0,
+      shippingDiscountAmount: 30000,
+      deliveryFeeAmount: 0,
+      totalAmount: 550000,
+      adjustments: [{ name: 'Freeship Demo', layer: 'SHIPPING' as const, amount: 30000, acquisitionMode: 'AUTOMATIC' as const }],
+      paidAt: '2026-12-10T03:00:00Z',
+    } as unknown as Order
+    const succeededAttempt = {
+      id: 'att-paid', orderId: 'ord-pickup', provider: 'VNPAY' as const,
+      merchantTransactionReference: 'ref-1', status: 'SUCCEEDED' as const,
+      amount: 550000, currency: 'VND' as const, createdAt: '2026-12-10T02:55:00Z',
+      expiresAt: '2026-12-10T03:10:00Z', resolvedAt: '2026-12-10T03:00:00Z',
+    }
+    vi.spyOn(api, 'paymentAttempt')
+      .mockResolvedValueOnce(succeededAttempt)
+      .mockResolvedValueOnce({ ...succeededAttempt, id: 'att-ready' })
+      .mockResolvedValueOnce({ ...succeededAttempt, id: 'att-picked' })
+      .mockResolvedValueOnce({ ...succeededAttempt, id: 'att-review', status: 'REVIEW_REQUIRED' })
+    vi.spyOn(api, 'order')
+      .mockResolvedValueOnce(pickupOrder)
+      .mockResolvedValueOnce({ ...pickupOrder, pickupStatus: 'READY_FOR_PICKUP' })
+      .mockResolvedValueOnce({ ...pickupOrder, pickupStatus: 'PICKED_UP' })
+      .mockResolvedValueOnce(pickupOrder)
+
+    await mount(paymentResultComponent, '/payment/result?attemptId=att-paid')
+    expect(text(root)).toContain('12 Simulation Street, Zone A, Demo City')
+    expect(text(root)).toContain(`${t('Free shipping')} · Freeship Demo`)
+    expect(text(root)).toContain(t('We will start preparing your order now. Wait until the order status shows Ready for pickup before heading to the store.'))
+    const trackLink = find(root, target => target.tag === 'a' && text(target) === t('Track order'))!
+    expect(String(trackLink.props.class)).toContain('primary-button')
+    app.unmount()
+
+    await mount(paymentResultComponent, '/payment/result?attemptId=att-ready')
+    expect(text(root)).toContain(t('Collect it at {location} and bring your order reference.', { location: `${t('Sales floor')} (FLOOR)` }))
+    expect(text(root)).not.toContain(t('We will start preparing your order now. Wait until the order status shows Ready for pickup before heading to the store.'))
+    expect(text(root)).toContain('12 Simulation Street, Zone A, Demo City')
+    app.unmount()
+
+    await mount(paymentResultComponent, '/payment/result?attemptId=att-picked')
+    expect(text(root)).toContain(t('The store recorded physical handover. Cancellation is no longer available.'))
+    expect(text(root)).not.toContain(t('We will start preparing your order now. Wait until the order status shows Ready for pickup before heading to the store.'))
+    expect(text(root)).not.toContain('12 Simulation Street, Zone A, Demo City')
+    app.unmount()
+
+    await mount(paymentResultComponent, '/payment/result?attemptId=att-review')
+    expect(text(root)).toContain('1900 636 820')
+    expect(text(root)).toContain('support@shoecommerce.vn')
+  })
+
+  it('displays minimum spend and expiry date on saved vouchers and measured foot dimensions on FitAssistant', async () => {
+    vi.mocked(api.savedVouchers).mockResolvedValue({
+      items: [{
+        claimId: 'claim-meta', claimStatus: 'CLAIMED', claimedAt: '2026-12-09T05:00:00Z',
+        offerAvailability: 'AVAILABLE', termsAvailable: true,
+        offer: {
+          familyId: 'fam-meta', acquisitionMode: 'CLAIMABLE', name: 'Meta Offer',
+          customerSummary: 'Save 100K', customerTerms: 'Terms',
+          effectType: 'ORDER_FIXED', fixedAmount: 100000, minimumSpendAmount: 1500000,
+          validFrom: '2026-12-01T00:00:00Z', validTo: '2099-12-31T23:59:00Z', claimable: true,
+        },
+      }],
+      page: 0, size: 20, hasNext: false,
+    })
+    await mount(clientComponent(VouchersView, vouchersSource), '/account/vouchers')
+    expect(text(root)).toContain(t('Minimum spend'))
+    expect(text(root)).toContain('1,500,000')
+    expect(text(root)).toContain(t('Ends'))
+    app.unmount()
+
+    vi.spyOn(api, 'product').mockResolvedValue(fitProduct)
+    vi.spyOn(api, 'fitAnalysis').mockResolvedValue(fitSuccess)
+    await mount(productComponent, '/products/fit-product')
+    ;(find(root, target => target.tag === 'button' && String(target.props.class).includes('fit-entry'))!.props.onClick as () => void)()
+    await settle()
+    ;(find(root, target => target.tag === 'button' && text(target).startsWith(t('Measure with a photo')))!.props.onClick as () => void)()
+    await settle()
+    ;(find(root, target => target.tag === 'input' && target.props.id === 'fit-photo-input')!.props.onChange as (event: Event) => void)({ target: { files: [new Blob(['image'], { type: 'image/png' }) as File] } } as unknown as Event)
+    await settle()
+    await click('Use this photo')
+    expect(text(root)).toContain(t('Foot length'))
+    expect(text(root)).toContain('250.6 mm')
+    expect(text(root)).toContain(t('Foot width'))
+    expect(text(root)).toContain('97.8 mm')
+  })
+
+  it('uses human-readable EN and VI offer availability labels, keeps voucher error reactive across locale switch, and clears delivery draft after checkout', async () => {
+    const store = new Map<string, string>()
+    store.set('shoe-commerce:guest-delivery-area', JSON.stringify({ provinceCode: '79', districtCode: '760', wardCode: 'w1' }))
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    })
+    try {
+      vi.spyOn(api, 'provinces').mockResolvedValue([{ code: '79', label: 'TP.HCM' }])
+      vi.spyOn(api, 'districts').mockResolvedValue([{ code: '760', label: 'Quận 1' }, { code: 'VN79', label: 'TP.HCM' }])
+      vi.spyOn(api, 'wards').mockResolvedValue([{ code: 'w1', label: 'Bến Nghé' }])
+      vi.spyOn(api, 'voucherClaimState').mockResolvedValue({
+        familyId: 'unowned', claimed: false, offerAvailability: 'UNCLAIMED', claim: null,
+      })
+      vi.mocked(api.savedVouchers).mockResolvedValue({
+        items: [{
+          claimId: 'claim-exp', claimStatus: 'CLAIMED', claimedAt: '2026-12-09T05:00:00Z',
+          offerAvailability: 'EXPIRED', termsAvailable: true,
+          offer: {
+            familyId: 'fam-exp', acquisitionMode: 'CLAIMABLE', name: 'Expired Deal',
+            customerSummary: 'Expired', customerTerms: 'Terms',
+            effectType: 'ORDER_FIXED', fixedAmount: 50000, validFrom: '2026-12-01T00:00:00Z', claimable: true,
+          },
+        }],
+        page: 0, size: 20, hasNext: false,
+      })
+      vi.mocked(api.cartQuote).mockResolvedValue({
+        ...quote,
+        fulfillmentType: 'DELIVERY',
+        shippingFeeAmount: 80000,
+        totalAmount: 630000,
+      })
+
+      setLocale('en')
+      await mount(cartComponent, '/cart?voucher=unowned')
+      expect(api.wards).toHaveBeenCalledWith('79', '760')
+      expect(find(root, target => target.props.id === 'delivery-district')?.props.value).toBe('760')
+      expect(store.get('shoe-commerce:delivery-draft:owner')).toContain('"wardCode":"w1"')
+      await click('Choose a ward using the new address format')
+      await settle()
+      expect(api.wards).toHaveBeenLastCalledWith('79', 'VN79')
+      expect(find(root, target => target.props.id === 'delivery-district')).toBeUndefined()
+      const newWard = find(root, target => target.props.id === 'delivery-ward')!
+      expect(newWard.props.value).toBe('')
+      ;(newWard.props.onChange as (event: unknown) => void)({ target: { value: 'w1' } })
+      await settle()
+      let expiredOption = find(root, target => target.tag === 'option' && text(target).includes('Expired Deal'))!
+      expect(text(expiredOption)).toContain('Expired')
+      expect(text(expiredOption)).not.toContain('EXPIRED')
+      expect(text(root)).toContain('This offer is unavailable. Choose another offer or continue without one.')
+
+      setLocale('vi-VN')
+      await settle()
+      expiredOption = find(root, target => target.tag === 'option' && text(target).includes('Expired Deal'))!
+      expect(text(expiredOption)).toContain('Đã hết hạn')
+      expect(text(expiredOption)).not.toContain('Hết hàng')
+      expect(text(root)).toContain('Ưu đãi này không khả dụng. Hãy chọn ưu đãi khác hoặc tiếp tục không dùng ưu đãi.')
+
+      setLocale('en')
+      await settle()
+      await click('Check price & availability')
+      for (const [id, value] of [['receiver-name', 'Nguyen Van A'], ['receiver-phone', '0900000000'], ['delivery-address-line', '12 Nguyen Hue']] as const) {
+        ;(find(root, target => target.props.id === id)!.props.onInput as (event: unknown) => void)({ target: { value } })
+      }
+      await settle()
+      await click('Confirm total & create order')
+      await settle()
+      expect(store.get('shoe-commerce:delivery-draft:owner')).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('requires inline confirmation before removing a cart line and supports 1-click undo even when empty', async () => {
+    setLocale('vi-VN')
+    cart.items = [{
+      productId: 'p1', productName: 'Court Classic', variantId: A, sku: 'CC-40', size: '40',
+      color: 'White', image: null, amount: 1290000, currency: 'VND', quantity: 2,
+    }]
+    await mount(cartComponent, '/cart')
+
+    const removeBtn = find(root, target => target.tag === 'button' && String(target.props.class).includes('cart-remove-button'))!
+    expect(removeBtn).toBeDefined()
+    ;(removeBtn.props.onClick as () => void)()
+    await settle()
+
+    // Inline confirmation appears without removing the item yet
+    expect(cart.items).toHaveLength(1)
+    expect(text(root)).toContain(t('Remove this item?'))
+    expect(text(root)).toContain(t('Confirm remove'))
+
+    // Cancel keeps the item intact
+    await click(t('Cancel'))
+    expect(cart.items).toHaveLength(1)
+    expect(text(root)).not.toContain(t('Remove this item?'))
+
+    // Confirm removes the last item and surfaces Undo above the empty-cart view
+    const removeBtnAgain = find(root, target => target.tag === 'button' && String(target.props.class).includes('cart-remove-button'))!
+    ;(removeBtnAgain.props.onClick as () => void)()
+    await settle()
+    await click(t('Confirm remove'))
+    expect(cart.items).toHaveLength(0)
+    expect(text(root)).toContain(t('Your cart is empty.'))
+    expect(text(root)).toContain(t('Undo'))
+
+    // Undo restores the item and its exact quantity
+    await click(t('Undo'))
+    expect(cart.items).toHaveLength(1)
+    expect(cart.items[0].variantId).toBe(A)
+    expect(cart.items[0].quantity).toBe(2)
+    expect(text(root)).not.toContain(t('Undo'))
   })
 })

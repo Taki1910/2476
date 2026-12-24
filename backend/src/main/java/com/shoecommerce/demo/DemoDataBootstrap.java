@@ -32,13 +32,13 @@ public class DemoDataBootstrap implements CommandLineRunner {
             new ProductSeed("pace-knit", "Pace Knit", "PK", "Stone / Lime", 1_590_000, List.of("39", "40", "41", "42"), List.of(7, 5, 2, 0), "Running", "Metro Motion", false, false, true, 10, 120, "/products/pace-knit.png", "/products/pace-knit.png"),
             new ProductSeed("urban-hiker", "Urban Hiker", "UH", "Black / Olive", 1_890_000, List.of("40", "41", "42", "43", "44"), List.of(4, 4, 3, 2, 1), "Trail", "Trail Series", false, true, true, 11, 14, "/products/urban-hiker.png", "/products/urban-hiker.png"),
             new ProductSeed("city-loafer", "City Loafer", "CL", "Brown Leather", 2_190_000, List.of("39", "40", "41", "42"), List.of(3, 4, 3, 1), "Slip-on", "City Edit", false, true, true, 12, 10, "/products/city-loafer.png", "/products/city-loafer.png"),
-            new ProductSeed("lite-runner", "Lite Runner", "LR", "Grey / White", 1_290_000, List.of("39", "40", "41", "42"), List.of(5, 5, 3, 2), "Running", "Metro Motion", false, true, true, 13, 9, "/products/pace-knit.png", "/products/pace-knit.png"),
+            new ProductSeed("lite-runner", "Lite Runner", "LR", "Grey / White", 1_290_000, List.of("39", "40", "41", "42"), List.of(5, 5, 3, 2), "Running", "Metro Motion", false, true, true, 13, 9, "/products/lite-runner-details.png", "/products/lite-runner.png"),
             new ProductSeed("street-high", "Street High", "SH", "All Black", 1_690_000, List.of("40", "41", "42", "43"), List.of(3, 4, 2, 1), "Lifestyle", "After Hours", false, true, true, 14, 8, "/products/after-dark.png", "/products/after-dark.png"),
             new ProductSeed("canvas-low", "Canvas Low", "CLOW", "Beige", 890_000, List.of("38", "39", "40", "41"), List.of(5, 6, 4, 2), "Canvas", "Daily Essentials", false, true, true, 15, 7, "/products/daily-canvas.png", "/products/daily-canvas.png"),
             new ProductSeed("basket-retro", "Basket Retro", "BR", "White / Green", 1_390_000, List.of("39", "40", "41", "42"), List.of(3, 5, 3, 1), "Court", "Court Originals", false, true, true, 16, 6, "/products/basket-retro.png", "/products/basket-retro.png"),
             new ProductSeed("skate-pro", "Skate Pro", "SP", "Black / Gum", 1_190_000, List.of("39", "40", "41", "42", "43"), List.of(4, 5, 3, 2, 1), "Lifestyle", "Street Utility", false, true, true, 17, 5, "/products/studio-low.png", "/products/studio-low.png"),
             new ProductSeed("trail-edge", "Trail Edge", "TE", "Navy / Orange", 1_790_000, List.of("40", "41", "42", "43"), List.of(4, 3, 2, 1), "Trail", "Trail Series", false, true, true, 18, 4, "/products/trail-edge.png", "/products/trail-edge.png"),
-            new ProductSeed("form-trainer", "Form Trainer", "FT", "Black / Sand", 1_490_000, List.of("39", "40", "41", "42"), List.of(4, 3, 2, 1), "Training", "Motion Lab", false, true, true, 19, 3, "/products/pace-knit.png", "/products/pace-knit.png"),
+            new ProductSeed("form-trainer", "Form Trainer", "FT", "Black / Sand", 1_490_000, List.of("39", "40", "41", "42"), List.of(4, 3, 2, 1), "Running", "Motion Lab", false, true, true, 19, 3, "/products/form-trainer-details.png", "/products/form-trainer.png"),
             new ProductSeed("archive-one", "Archive One", "AO", "Black / Silver", 2_490_000, List.of("40", "41", "42"), List.of(2, 2, 1), "Limited", "Archive 01", true, false, false, 6, 120, "/products/after-dark.png", "/products/after-dark.png"));
 
     private final JdbcTemplate jdbc;
@@ -104,8 +104,18 @@ public class DemoDataBootstrap implements CommandLineRunner {
     private void seedShipping(LocalDateTime now) {
         UUID manager = jdbc.queryForObject("SELECT public_id FROM iam_user_account WHERE login_normalized='manager.demo'", UUID.class);
         shippingRule("demo-shipping-core", "001", "LOCAL_CORE", 30_000, 30, manager, now);
-        shippingRule("demo-shipping-outer", "017", "LOCAL_OUTER", 50_000, 20, manager, now);
-        shippingRule("demo-shipping-inter", "760", "INTER_PROVINCE", 80_000, 10, manager, now);
+        shippingRule("demo-shipping-caugiay", "005", "LOCAL_CORE", 30_000, 30, manager, now);
+        shippingRule("demo-shipping-outer", "017", "LOCAL_OUTER", 40_000, 20, manager, now);
+        shippingRule("demo-shipping-inter", "760", "INTER_PROVINCE", 45_000, 10, manager, now);
+        shippingRule("demo-shipping-thuduc", "769", "INTER_PROVINCE", 45_000, 10, manager, now);
+        shippingRule("demo-shipping-haichau", "492", "INTER_PROVINCE", 45_000, 10, manager, now);
+        for (String province : jdbc.queryForList("""
+                SELECT province_code FROM geo_district WHERE code='VN'+province_code AND enabled=1
+                """, String.class)) {
+            boolean local = "01".equals(province);
+            shippingRule("demo-shipping-vn-" + province, "VN" + province,
+                    local ? "LOCAL_CORE" : "INTER_PROVINCE", local ? 30_000 : 45_000, 10, manager, now);
+        }
     }
 
     private void shippingRule(String key, String district, String zone, long fee, int priority, UUID manager, LocalDateTime now) {
@@ -129,9 +139,22 @@ public class DemoDataBootstrap implements CommandLineRunner {
                     productPublicId, productPublicId, product.name(), product.category(), product.collection(), product.featured(),
                     product.newArrival(), product.campaignEligible(), product.merchandisingRank(), product.heroImage(),
                     product.primaryImage(), now.minusDays(product.createdDaysAgo()));
-            insert("UPDATE catalog_product SET category = ?, collection = ?, featured = ?, new_arrival = ?, campaign_eligible = ?, merchandising_rank = ?, hero_image = ?, primary_image = ? WHERE public_id = ?",
+            EvidenceSeed ev = evidenceFor(product.category(), product.key());
+            insert("""
+                    UPDATE catalog_product
+                    SET category = ?, collection = ?, featured = ?, new_arrival = ?, campaign_eligible = ?,
+                        merchandising_rank = ?, hero_image = ?, primary_image = ?,
+                        intended_use = COALESCE(intended_use, ?),
+                        primary_surface = COALESCE(primary_surface, ?),
+                        upper_construction = COALESCE(upper_construction, ?),
+                        cut_profile = COALESCE(cut_profile, ?),
+                        primary_sole_profile = COALESCE(primary_sole_profile, ?)
+                    WHERE public_id = ?
+                    """,
                     product.category(), product.collection(), product.featured(), product.newArrival(), product.campaignEligible(),
-                    product.merchandisingRank(), product.heroImage(), product.primaryImage(), productPublicId);
+                    product.merchandisingRank(), product.heroImage(), product.primaryImage(),
+                    ev.intendedUse(), ev.primarySurface(), ev.upperConstruction(), ev.cutProfile(), ev.primarySoleProfile(),
+                    productPublicId);
             long productId = id("SELECT id FROM catalog_product WHERE public_id = ?", productPublicId);
             for (int index = 0; index < product.sizes().size(); index++) {
                 String size = product.sizes().get(index);
@@ -148,16 +171,16 @@ public class DemoDataBootstrap implements CommandLineRunner {
     private void seedProductPresentations(LocalDateTime now) {
         UUID manager = accountPublicId("manager.demo");
         presentation("court-classic",
-                "Court Classic thuộc danh mục Court và bộ sưu tập Court Originals. Hồ sơ kích cỡ hiện được ghi nhận là chuẩn kích cỡ, với độ rộng tiêu chuẩn.",
-                "Court Classic is in the Court category and the Court Originals collection. Its current sizing profile is recorded as true to size with a regular width profile.",
+                "Phom chuẩn · Phối đi làm, dạo phố",
+                "True to size, regular width · Daily rotation",
                 manager, now);
         presentation("metro-runner",
-                "Metro Runner thuộc danh mục Running và bộ sưu tập Metro Motion. Hồ sơ kích cỡ hiện được ghi nhận là chuẩn kích cỡ, với độ rộng được ghi nhận là rộng.",
-                "Metro Runner is in the Running category and the Metro Motion collection. Its current sizing profile is recorded as true to size with a wide width profile.",
+                "Phom chuẩn, mũi rộng · Chạy bộ êm",
+                "True to size, wide forefoot · Daily road runs",
                 manager, now);
         presentation("trail-form",
-                "Trail Form thuộc danh mục Trail và bộ sưu tập Trail Series. Hồ sơ kích cỡ hiện được ghi nhận là chuẩn kích cỡ, với độ rộng tiêu chuẩn.",
-                "Trail Form is in the Trail category and the Trail Series collection. Its current sizing profile is recorded as true to size with a regular width profile.",
+                "Phom chuẩn · Ôm chắc đường gồ ghề",
+                "True to size, regular width · Mixed trail grip",
                 manager, now);
     }
 
@@ -193,6 +216,15 @@ public class DemoDataBootstrap implements CommandLineRunner {
         fitProfile(now, "trail-form", "TRUE_TO_SIZE", "REGULAR", List.of(
                 new FitRange("40", 246, 253, 88, 99), new FitRange("41", 253, 260, 90, 101),
                 new FitRange("42", 260, 267, 92, 103), new FitRange("43", 267, 274, 94, 105)));
+        fitProfile(now, "lite-runner", "TRUE_TO_SIZE", "REGULAR", List.of(
+                new FitRange("39", 241, 248, 86, 96), new FitRange("40", 248, 255, 88, 98),
+                new FitRange("41", 255, 262, 90, 100), new FitRange("42", 262, 269, 92, 102)));
+        fitProfile(now, "form-trainer", "TRUE_TO_SIZE", "WIDE", List.of(
+                new FitRange("39", 242, 249, 90, 102), new FitRange("40", 249, 256, 92, 104),
+                new FitRange("41", 256, 263, 94, 106), new FitRange("42", 263, 270, 96, 108)));
+        fitProfile(now, "pace-knit", "TRUE_TO_SIZE", "REGULAR", List.of(
+                new FitRange("39", 241, 248, 86, 96), new FitRange("40", 248, 255, 88, 98),
+                new FitRange("41", 255, 262, 90, 100), new FitRange("42", 262, 269, 92, 102)));
     }
 
     private void seedPromotions(LocalDateTime now) {
@@ -200,10 +232,11 @@ public class DemoDataBootstrap implements CommandLineRunner {
         promotion("court-ten","Court Weekend","ITEM","ITEM_PERCENT","10.0000",null,0L,null,100L,3,manager,now,List.of("court-classic"));
         promotion("metro-fixed","Metro unit saving","ITEM","ITEM_FIXED",null,100_000L,0L,null,null,2,manager,now,List.of("metro-runner"));
         promotion("order-saving","Automatic order saving","ORDER_AUTOMATIC","ORDER_FIXED",null,150_000L,3_000_000L,null,null,20,manager,now,List.of());
-        promotion("free-shipping","Free shipping over 3M","SHIPPING","FREE_SHIPPING",null,null,3_000_000L,null,null,10,manager,now,List.of());
-        voucherPromotion("banner-pair-15", "DEMO BANNER 15", "CODE", "BANNER15", "Mã banner BANNER15 giảm 15% cho đơn từ 3.000.000₫.", "Sao chép mã BANNER15 từ banner, đăng nhập và nhập tại giỏ. Giảm 15% khi đơn đủ 3.000.000₫; mỗi khách dùng một lần. Giỏ hàng xác nhận mức giảm cuối cùng.", "ORDER_AUTOMATIC", "ORDER_PERCENT", "15.0000", null, 3_000_000L, manager, now);
-        voucherPromotion("welcome-100k", "DEMO WELCOME 100K", "CLAIMABLE", null, "Giảm 100.000₫ cho đơn từ 1.500.000₫.", "Lưu ưu đãi vào tài khoản, thêm sản phẩm vào giỏ và áp dụng ưu đãi đã lưu. Đơn tối thiểu 1.500.000₫; mỗi khách dùng một lần.", "ORDER_AUTOMATIC", "ORDER_FIXED", null, 100_000L, 1_500_000L, manager, now);
-        voucherPromotion("code-10", "DEMO CODE 10", "CODE", "DEMO10", "Nhập mã DEMO10 để giảm 10% cho đơn áp dụng.", "Nhập DEMO10 trong giỏ hàng. Mỗi khách được dùng một lần; hệ thống kiểm tra điều kiện và số tiền giảm khi báo giá.", "ORDER_AUTOMATIC", "ORDER_PERCENT", "10.0000", null, null, manager, now);
+        promotion("free-shipping","Free shipping over 1.5M","SHIPPING","FREE_SHIPPING",null,null,1_500_000L,null,null,10,manager,now,List.of());
+        voucherPromotion("banner-pair-15", "Pair Deal 15%", "CODE", "BANNER15", "Mã banner BANNER15 giảm 15% cho đơn từ 3.000.000₫.", "Sao chép mã BANNER15 từ banner, đăng nhập và nhập tại giỏ. Giảm 15% khi đơn đủ 3.000.000₫; mỗi khách dùng một lần. Giỏ hàng xác nhận mức giảm cuối cùng.", "ORDER_AUTOMATIC", "ORDER_PERCENT", "15.0000", null, 3_000_000L, manager, now);
+        voucherPromotion("welcome-100k", "Welcome 100K", "CLAIMABLE", null, "Giảm 100.000₫ cho đơn từ 1.200.000₫.", "Lưu ưu đãi vào tài khoản, thêm sản phẩm vào giỏ và áp dụng ưu đãi đã lưu. Đơn tối thiểu 1.200.000₫; mỗi khách dùng một lần.", "ORDER_AUTOMATIC", "ORDER_FIXED", null, 100_000L, 1_200_000L, manager, now);
+        voucherPromotion("member-10", "Member 10% Off", "CLAIMABLE", null, "Giảm 10% cho mọi đơn hàng (không yêu cầu giá trị tối thiểu).", "Lưu ưu đãi vào tài khoản và áp dụng trong giỏ hàng. Mỗi khách dùng một lần; giỏ hàng xác nhận mức giảm cuối cùng.", "ORDER_AUTOMATIC", "ORDER_PERCENT", "10.0000", null, null, manager, now);
+        voucherPromotion("code-10", "Welcome Code 10%", "CODE", "DEMO10", "Nhập mã DEMO10 để giảm 10% cho đơn áp dụng.", "Nhập DEMO10 trong giỏ hàng. Mỗi khách được dùng một lần; hệ thống kiểm tra điều kiện và số tiền giảm khi báo giá.", "ORDER_AUTOMATIC", "ORDER_PERCENT", "10.0000", null, null, manager, now);
     }
 
     private void voucherPromotion(String key, String name, String mode, String code, String summary, String terms,
@@ -447,7 +480,7 @@ public class DemoDataBootstrap implements CommandLineRunner {
     }
 
     private UUID location(long branchId, UUID publicId, String code, String name, LocalDateTime now) {
-        insert("INSERT INTO org_location(public_id, branch_id, code, name, enabled, created_at) SELECT ?, ?, ?, ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM org_location WITH (UPDLOCK, HOLDLOCK) WHERE branch_id = ? AND code = ?)", publicId, branchId, code, name, now, branchId, code);
+        insert("INSERT INTO org_location(public_id, branch_id, code, name, enabled, created_at, show_branch_stock) SELECT ?, ?, ?, ?, 1, ?, ? WHERE NOT EXISTS (SELECT 1 FROM org_location WITH (UPDLOCK, HOLDLOCK) WHERE branch_id = ? AND code = ?)", publicId, branchId, code, name, now, FLOOR.equals(publicId), branchId, code);
         return jdbc.queryForObject("SELECT public_id FROM org_location WHERE branch_id = ? AND code = ?", UUID.class, branchId, code);
     }
 
@@ -504,4 +537,26 @@ public class DemoDataBootstrap implements CommandLineRunner {
             boolean campaignEligible, int merchandisingRank, int createdDaysAgo, String heroImage, String primaryImage) { }
     private record VariantSeed(UUID publicId, String sku, String size) { }
     private record FitRange(String size, double minLength, double maxLength, double minWidth, double maxWidth) { }
+    private record EvidenceSeed(String intendedUse, String primarySurface, String upperConstruction, String cutProfile,
+            String primarySoleProfile) { }
+
+    private static EvidenceSeed evidenceFor(String category, String key) {
+        if ("city-loafer".equals(key)) {
+            return new EvidenceSeed("CASUAL_DAILY", "SMOOTH_HARD_SURFACE", null, "LOW_TOP", "CUPSOLE");
+        }
+        if ("court-high".equals(key) || "street-high".equals(key)) {
+            return new EvidenceSeed("CASUAL_DAILY", "SMOOTH_HARD_SURFACE", "SYNTHETIC_LEATHER", "HIGH_TOP", "CUPSOLE");
+        }
+        return switch (category) {
+            case "Running" -> new EvidenceSeed("ROAD_RUNNING", "ROAD_TRACK",
+                    "pace-knit".equals(key) || "lite-runner".equals(key) ? "KNIT_TEXTILE" : "MESH_TEXTILE",
+                    "LOW_TOP", "FLEX_GROOVED");
+            case "Trail" -> new EvidenceSeed("Trail".equals(category) && "trail-edge".equals(key) ? "TRAIL_RUNNING" : "TRAIL_WALKING",
+                    "MIXED_TRAIL",
+                    "trail-edge".equals(key) ? "MESH_TEXTILE_WITH_SYNTHETIC_OVERLAYS" : "WOVEN_TEXTILE",
+                    "LOW_TOP", "LUGGED");
+            case "Canvas" -> new EvidenceSeed("CASUAL_DAILY", "SMOOTH_HARD_SURFACE", "CANVAS_TEXTILE", "LOW_TOP", "CUPSOLE");
+            default -> new EvidenceSeed("CASUAL_DAILY", "SMOOTH_HARD_SURFACE", "SYNTHETIC_LEATHER", "LOW_TOP", "CUPSOLE");
+        };
+    }
 }

@@ -44,7 +44,7 @@ cd backend; mvn spring-boot:run -Dspring-boot.run.profiles=local
 cd frontend; pnpm install; pnpm dev
 ```
 
-Flyway owns the schema. `V1`–`V20` remain append-only: `V18` adds multi-item online commerce under [ADR-0026](docs/ADR/0026-multi-item-online-commerce.md), `V19` adds Pickup/Delivery fulfillment under [ADR-0027](docs/ADR/0027-pickup-and-delivery-fulfillment.md), and `V20` adds the optional private fitting profile/range data under [ADR-0028](docs/ADR/0028-ai-assisted-shoe-fitting.md). Hibernate validates rather than creates tables.
+Flyway applies append-only migrations and Hibernate validates the schema. See [CURRENT_BASELINE](docs/CURRENT_BASELINE.md) for the reviewed migration range and [architecture decisions](docs/ADR/README.md) for the changes it includes.
 
 ### Disposable local demo
 

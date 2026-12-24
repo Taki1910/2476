@@ -8,6 +8,8 @@ COPY . .
 RUN pnpm build
 
 FROM nginx:1.29-alpine
-COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+ENV STOREFRONT_PUBLIC_PORT=80
+ENV NGINX_ENVSUBST_FILTER=^STOREFRONT_PUBLIC_PORT$
+COPY docker/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

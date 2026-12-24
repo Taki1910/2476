@@ -9,6 +9,7 @@ export const MEDIA_OPTIONS = [
   ['DAILY_CANVAS', '/products/daily-canvas.png'],
   ['COURT_HIGH', '/products/court-high.png'],
   ['PACE_KNIT', '/products/pace-knit.png'],
+  ['THREE_WAYS_HOME', '/products/three-ways-home.jpg'],
 ] as const
 
 export type StorefrontSectionType = typeof SECTION_TYPES[number]

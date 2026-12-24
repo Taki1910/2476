@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import './operations-ui'
+import i18nSource from './i18n.ts?raw'
+import operationsUiSource from './operations-ui.ts?raw'
 import { commerceCount, locale, messageLabel, setLocale, t } from './i18n'
 import { loginDestination, safeReturnTo } from './session'
 
@@ -85,5 +88,99 @@ describe('locale and return-route rules', () => {
     expect(loginDestination(undefined, manager)).toBe('/operations/fulfillments')
     expect(loginDestination('/products/one?variant=two&checkout=1', cashier)).toBe('/products/one?variant=two&checkout=1')
     expect(loginDestination('https://attacker.example', cashier)).toBe('/operations/pos')
+  })
+
+  it('translates missing offer/outfit keys and clarifies pickup preparation timing in Vietnamese', () => {
+    setLocale('vi-VN')
+    expect(t('Load more offers')).toBe('Tải thêm ưu đãi')
+    expect(t('Load more vouchers')).toBe('Tải thêm voucher')
+    expect(t('Jeans')).toBe('Quần jeans')
+    expect(t('Chinos')).toBe('Quần chinos')
+    expect(t('Promotions')).toBe('Khuyến mãi')
+    expect(t('Min. {amount}', { amount: '1.500.000 ₫' })).toBe('Đơn từ 1.500.000 ₫')
+    expect(t('Pick up at a store counter with no delivery fee.')).toContain('sau khi xác nhận thanh toán')
+  })
+
+  it('removes fabrications, em-dashes, and duplicate keys from Vietnamese translations', () => {
+    setLocale('vi-VN')
+
+    expect(t('Replacement issued')).toBe('Đã giao sản phẩm đổi')
+    expect(i18nSource.match(/'Replacement issued':/g)).toHaveLength(1)
+
+    const cartGuide = t('Review final price and availability in your cart, where you can choose pickup or delivery.')
+    expect(cartGuide).not.toContain('15 phút')
+    expect(cartGuide).not.toContain('—')
+
+    const illustrative = t('Illustrative product view. Your color and size selection below is what applies to the cart.')
+    expect(illustrative).not.toContain('Ảnh chụp')
+
+    expect(t('Shop the collection')).toBe('Chọn mua từ bộ sưu tập')
+    expect(t('Explore Collections')).toBe('Khám phá bộ sưu tập')
+    expect(t('Runs small')).toBe('Phom nhỏ')
+    expect(t('Runs large')).toBe('Phom lớn')
+    expect(t('True to size')).toBe('Chuẩn kích cỡ')
+    expect(t('Size')).toBe('Kích cỡ')
+    expect(t('Fit')).toBe('Độ vừa')
+
+    for (const source of [i18nSource, operationsUiSource]) {
+      const entries = [...source.matchAll(/'((?:\\'|[^'])*)':\s*'((?:\\'|[^'])*)'/g)]
+      for (const [, , value] of entries) {
+        expect(value).not.toContain('—')
+      }
+    }
+  })
+
+  it('translates shell, collection, shipping rule, product status, and admin enum keys in Vietnamese', () => {
+    setLocale('vi-VN')
+
+    const keys = [
+      'Footer navigation',
+      'Color and material pairing',
+      'Metro unit saving',
+      'Court Weekend',
+      'Court Originals',
+      'Metro Motion',
+      'Daily Essentials',
+      'After Hours',
+      'Published financial revisions are immutable. Create a new revision to change a fee.',
+      'Zone',
+      'Fee',
+      'Rule family',
+      'Revision',
+      'Scope',
+      'Destination',
+      'Effective period',
+      'Create new revision',
+      'LOCAL_CORE',
+      'LOCAL_OUTER',
+      'INTER_PROVINCE',
+      'LOCATION',
+      'GLOBAL',
+      'published',
+      'draft',
+      'retired',
+      'available',
+      'on hand',
+      'reserved',
+      'AUTOMATIC',
+      'CODE',
+      'CLAIMABLE',
+      'ITEM_PERCENT',
+      'ITEM_FIXED',
+      'ORDER_PERCENT',
+      'ORDER_FIXED',
+      'FREE_SHIPPING',
+      'Delivery handover',
+      'Transfer dispatch',
+      'Transfer receive',
+      'Remove this item?',
+      'Confirm remove',
+      'Undo',
+      'Dismiss',
+    ]
+
+    for (const key of keys) {
+      expect(t(key)).not.toBe(key)
+    }
   })
 })

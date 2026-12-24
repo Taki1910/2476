@@ -89,13 +89,13 @@ public class MerchandisingAssistantService {
         if (clean(request.currentText()).length() > 500 || clean(request.sectionPurpose()).length() > 200) {
             throw invalid("MERCHANDISING_AI_COPY_INVALID", "Copy context is too long.");
         }
-        List<UUID> productIds = request.productIds() == null ? List.of() : List.copyOf(request.productIds());
+        List<UUID> productIds = request.productIds() == null ? List.of() : request.productIds();
         if (productIds.size() > 8 || productIds.stream().anyMatch(java.util.Objects::isNull)
                 || new HashSet<>(productIds).size() != productIds.size()) {
             throw invalid("MERCHANDISING_AI_PRODUCTS_INVALID", "Choose up to 8 distinct Products.");
         }
         return new CopyRequest(request.locale(), request.field(), clean(request.currentText()), instruction,
-                clean(request.sectionPurpose()), productIds, request.promotionFamilyId());
+                clean(request.sectionPurpose()), List.copyOf(productIds), request.promotionFamilyId());
     }
 
     private static ProductFact fact(Candidate candidate) {

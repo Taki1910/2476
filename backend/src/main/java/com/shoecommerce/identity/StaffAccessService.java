@@ -1,14 +1,17 @@
 package com.shoecommerce.identity;
 
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,7 +70,7 @@ public class StaffAccessService {
     @Transactional(readOnly = true)
     public List<StaffAccessRecord> manageableStaff(SessionPrincipal actor) {
         requireActor(actor);
-        return jdbc.queryForList("""
+        List<Long> ids = jdbc.queryForList("""
                 SELECT DISTINCT accounts.id
                 FROM iam_user_account accounts
                 JOIN iam_account_role account_roles ON account_roles.account_id = accounts.id
@@ -75,6 +78,8 @@ public class StaffAccessService {
                 JOIN iam_staff_assignment target_scope ON target_scope.account_id = accounts.id AND target_scope.active = 1
                 JOIN iam_staff_assignment actor_scope ON actor_scope.location_id = target_scope.location_id
                     AND actor_scope.account_id = ? AND actor_scope.active = 1
+                JOIN org_location locations ON locations.id = target_scope.location_id AND locations.enabled = 1
+                JOIN org_branch branches ON branches.id = locations.branch_id AND branches.enabled = 1
                 WHERE accounts.id <> ?
                   AND NOT EXISTS (
                     SELECT 1 FROM iam_account_role blocked_roles
@@ -82,25 +87,27 @@ public class StaffAccessService {
                     WHERE blocked_roles.account_id = accounts.id
                       AND blocked.code IN ('CUSTOMER', 'PROVIDER', 'ADMINISTRATOR'))
                 ORDER BY accounts.id
-                """, Long.class, actor.accountId(), actor.accountId()).stream().map(this::record).toList();
+                """, Long.class, actor.accountId(), actor.accountId());
+        return records(ids, actor.accountId());
     }
 
     @Transactional(readOnly = true)
     public List<StaffAccessRecord> allStaff(SessionPrincipal actor) {
         authorization.requirePermission(actor, PermissionCode.IDENTITY_MANAGE);
-        return jdbc.queryForList("""
+        List<Long> ids = jdbc.queryForList("""
                 SELECT DISTINCT accounts.id FROM iam_user_account accounts
                 JOIN iam_account_role account_roles ON account_roles.account_id = accounts.id
                 JOIN iam_role_bundle roles ON roles.id = account_roles.role_id
                 WHERE roles.code IN ('CASHIER', 'OPERATIONS') ORDER BY accounts.id
-                """, Long.class).stream().map(this::record).toList();
+                """, Long.class);
+        return records(ids, null);
     }
 
     @Transactional(readOnly = true)
     public StaffAccessRecord manageableStaff(SessionPrincipal actor, UUID accountId) {
         requireActor(actor);
         long targetId = target(actor, accountId).id();
-        return record(targetId);
+        return records(List.of(targetId), actor.accountId()).getFirst();
     }
 
     @Transactional
@@ -123,8 +130,7 @@ public class StaffAccessService {
     public boolean setAssignment(SessionPrincipal actor, UUID accountId, UUID branchId, UUID locationId, boolean active) {
         requireActor(actor);
         if (!scopes.hasLocationAccess(actor.accountId(), locationId)) throw new AccessDeniedException("Location access denied");
-        UserAccount target = staffTarget(accountId);
-        if (target.id() == actor.accountId()) throw new AccessDeniedException("Self privilege changes are forbidden");
+        UserAccount target = target(actor, accountId);
         List<long[]> matches = jdbc.query("""
                 SELECT branches.id branch_id, locations.id location_id
                 FROM org_branch branches JOIN org_location locations ON locations.branch_id = branches.id
@@ -151,6 +157,8 @@ public class StaffAccessService {
         Integer shared = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM iam_staff_assignment target_scope
                 JOIN iam_staff_assignment actor_scope ON actor_scope.location_id = target_scope.location_id
+                JOIN org_location locations ON locations.id = target_scope.location_id AND locations.enabled = 1
+                JOIN org_branch branches ON branches.id = locations.branch_id AND branches.enabled = 1
                 WHERE target_scope.account_id = ? AND target_scope.active = 1
                   AND actor_scope.account_id = ? AND actor_scope.active = 1
                 """, Integer.class, target.id(), actor.accountId());
@@ -179,23 +187,48 @@ public class StaffAccessService {
         return count == null ? 0 : count;
     }
 
-    private StaffAccessRecord record(long accountId) {
-        UserAccount account = accounts.findById(accountId).orElseThrow();
-        List<LocationView> assignments = jdbc.query("""
-                SELECT branches.public_id branch_id, branches.code branch_code, branches.name branch_name,
-                       locations.public_id location_id, locations.code location_code, locations.name location_name
-                FROM iam_staff_assignment assignments
-                JOIN org_branch branches ON branches.id = assignments.branch_id
-                JOIN org_location locations ON locations.id = assignments.location_id
-                WHERE assignments.account_id = ? AND assignments.active = 1 ORDER BY branches.code, locations.code
-                """, (rs, row) -> new LocationView(rs.getObject("branch_id", UUID.class), rs.getString("branch_code"),
-                        rs.getString("branch_name"), rs.getObject("location_id", UUID.class),
-                        rs.getString("location_code"), rs.getString("location_name")), accountId);
-        Set<String> roles = authorities.roleCodes(accountId);
-        Set<String> direct = authorities.directPermissionCodes(accountId);
-        return new StaffAccessRecord(account.publicId(), account.loginNormalized(), account.status().name(),
-                roles.stream().sorted().findFirst().orElse(""), authorities.inheritedPermissionCodes(accountId).stream().sorted().toList(),
-                direct.stream().sorted().toList(), assignments);
+    private List<StaffAccessRecord> records(List<Long> ids, Long scopedActorId) {
+        List<StaffAccessRecord> result = new ArrayList<>();
+        NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(jdbc);
+        String scope = scopedActorId == null ? "" : """
+                 AND locations.enabled = 1 AND branches.enabled = 1
+                 AND EXISTS (SELECT 1 FROM iam_staff_assignment actor_scope
+                             WHERE actor_scope.account_id = :actor AND actor_scope.active = 1
+                               AND actor_scope.location_id = assignments.location_id)
+                """;
+        for (int start = 0; start < ids.size(); start += 500) {
+            List<Long> batch = ids.subList(start, Math.min(start + 500, ids.size()));
+            Map<String, Object> params = new HashMap<>();
+            params.put("ids", batch);
+            params.put("actor", scopedActorId);
+            Map<Long, UserAccount> people = accounts.findAllById(batch).stream()
+                    .collect(Collectors.toMap(UserAccount::id, account -> account));
+            Map<Long, List<LocationView>> assignments = new HashMap<>();
+            named.query("""
+                    SELECT assignments.account_id, branches.public_id branch_id, branches.code branch_code,
+                           branches.name branch_name, locations.public_id location_id,
+                           locations.code location_code, locations.name location_name
+                    FROM iam_staff_assignment assignments
+                    JOIN org_branch branches ON branches.id = assignments.branch_id
+                    JOIN org_location locations ON locations.id = assignments.location_id
+                    WHERE assignments.account_id IN (:ids) AND assignments.active = 1
+                    """ + scope + " ORDER BY branches.code, locations.code", params, rs -> {
+                assignments.computeIfAbsent(rs.getLong("account_id"), ignored -> new ArrayList<>())
+                        .add(new LocationView(rs.getObject("branch_id", UUID.class), rs.getString("branch_code"),
+                            rs.getString("branch_name"), rs.getObject("location_id", UUID.class),
+                            rs.getString("location_code"), rs.getString("location_name")));
+            });
+            Map<Long, Map<String, List<String>>> access = authorities.staffAccessCodes(batch);
+            for (long id : batch) {
+                UserAccount account = people.get(id);
+                Map<String, List<String>> codes = access.getOrDefault(id, Map.of());
+                List<String> roles = codes.getOrDefault("ROLE", List.of());
+                result.add(new StaffAccessRecord(account.publicId(), account.loginNormalized(), account.status().name(),
+                        roles.isEmpty() ? "" : roles.getFirst(), codes.getOrDefault("INHERITED", List.of()),
+                        codes.getOrDefault("DIRECT", List.of()), List.copyOf(assignments.getOrDefault(id, List.of()))));
+            }
+        }
+        return result;
     }
 
     public record CapabilityView(String code) { }

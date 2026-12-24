@@ -1,4 +1,5 @@
 package com.shoecommerce.inventory;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.List;
@@ -38,4 +39,15 @@ public interface InventoryBalanceRepository extends JpaRepository<InventoryBalan
             order by balance.location.id
             """)
     List<Location> findCheckoutLocations(@Param("variant") ProductVariant variant);
+    @Query("""
+            select balance from InventoryBalance balance
+            join fetch balance.variant
+            join fetch balance.location location
+            join fetch location.branch branch
+            where balance.variant.id in :variantIds
+              and location.enabled = true
+              and branch.enabled = true
+            order by balance.variant.id, location.id
+            """)
+    List<InventoryBalance> findCheckoutCandidates(@Param("variantIds") Collection<Long> variantIds);
 }

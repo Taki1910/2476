@@ -234,8 +234,11 @@ class VerticalSlice1ExternalIT {
         UUID variant = id(request(operations, "POST", "/api/v1/catalog/products/" + product + "/variants",
                 "{\"sku\":\"P2A-RUN-41\",\"size\":\"41\",\"color\":\"Black\"}", 201));
         request(operations, "PUT", "/api/v1/pricing/variants/" + variant, "{\"amount\":1490000}", 204);
-        request(operations, "PUT", "/api/v1/inventory/variants/" + variant + "/locations/" + location,
+        var legacyAdjustment = request(operations, "PUT", "/api/v1/inventory/variants/" + variant + "/locations/" + location,
                 "{\"onHand\":8,\"reason\":\"Initial receipt\"}", 200);
+        assertThat(legacyAdjustment.headers().firstValue("Deprecation").orElseThrow()).matches("@[0-9]+");
+        assertThat(legacyAdjustment.headers().firstValue("Link")).contains(
+                "</api/v1/operations/inventory/variants/" + variant + "/locations/" + location + ">; rel=\"successor-version\"");
 
         JsonNode list = json.readTree(request(operations, "GET",
                 "/api/v1/operations/catalog/products?q=P2A-RUN-41", "", 200).body());

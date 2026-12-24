@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import api from './api.ts?raw'
+import operationsApiSource from './operations-api.ts?raw'
 import promotions from './views/PromotionsView.vue?raw'
 import offers from './views/OffersView.vue?raw'
 import detail from './views/OfferDetailView.vue?raw'
@@ -8,12 +8,12 @@ import voucherCopy from './voucher.ts?raw'
 
 describe('P3 promotion and customer offer contracts', () => {
   it('uses family-centric manager reads, promotion-authorized products, and server preview', () => {
-    expect(promotions).toContain('api.promotionCampaigns()')
-    expect(promotions).toContain('api.promotionProducts()')
-    expect(promotions).toContain('api.previewPromotion(')
+    expect(promotions).toContain('operationsApi.promotionCampaigns()')
+    expect(promotions).toContain('operationsApi.promotionProducts()')
+    expect(promotions).toContain('operationsApi.previewPromotion(')
     expect(promotions).not.toContain('api.products()')
-    expect(promotions).not.toContain('api.managerCatalog(')
-    expect(api).toContain('/operations/promotions/product-references')
+    expect(promotions).not.toContain('operationsApi.managerCatalog(')
+    expect(operationsApiSource).toContain('/operations/promotions/product-references')
     expect(promotions).toContain('campaignStatusLabel(campaign.state)')
     expect(promotions).not.toContain('t(campaign.state)')
   })

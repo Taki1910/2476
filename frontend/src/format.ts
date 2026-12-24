@@ -1,13 +1,56 @@
-import { ApiError, type PickupTask } from './api'
+import { ApiError, type ActivePromotion, type Order, type PickupTask, type ProductSummary } from './api'
 import { locale, t } from './i18n'
 import { CheckoutStorageError } from './checkout'
+import { ReturnCommandStorageError } from './return-command'
+
+export function canOpenVnPay(order: Order) {
+  return order.status === 'PENDING_PAYMENT' && (order.paymentMethod === undefined || order.paymentMethod === 'VNPAY')
+}
+
+export const isCash = (order: Pick<Order, 'paymentMethod'>) =>
+  order.paymentMethod === 'COD' || order.paymentMethod === 'PAY_AT_PICKUP'
+
+export function pendingCashLabel(order: Order) {
+  if (order.status !== 'PENDING_PAYMENT') return ''
+  if (order.paymentMethod === 'COD') return 'Cash on delivery'
+  if (order.paymentMethod === 'PAY_AT_PICKUP') return 'Pay at pickup'
+  return ''
+}
+import { voucherError } from './voucher'
 import type { CartItem } from './cart'
 
-export const formatVnd = (amount: number | string) => new Intl.NumberFormat(locale.value, {
-  style: 'currency',
-  currency: 'VND',
-  maximumFractionDigits: 0,
-}).format(typeof amount === 'string' ? BigInt(amount) : amount)
+export function formatPromotionBadge(promo: ActivePromotion): string {
+  if (promo.effectType === 'ITEM_PERCENT' && promo.percentageValue != null) {
+    return `-${Math.round(promo.percentageValue)}%`
+  }
+  if (promo.effectType === 'ITEM_FIXED' && promo.fixedAmount != null) {
+    return `-${formatVnd(promo.fixedAmount)}`
+  }
+  return promo.name
+}
+
+export function previewDiscountedAmount(amount: number, promo?: ActivePromotion | null): number {
+  if (!promo || amount <= 0) return amount
+  if (promo.effectType === 'ITEM_PERCENT' && promo.percentageValue != null) {
+    return Math.max(0, amount - Math.round((amount * promo.percentageValue) / 100))
+  }
+  if (promo.effectType === 'ITEM_FIXED' && promo.fixedAmount != null) {
+    return Math.max(0, amount - promo.fixedAmount)
+  }
+  return amount
+}
+
+export function formatSizeAvailability(product: Pick<ProductSummary, 'availableSizes' | 'availableVariantCount'>): string {
+  const sizes = product.availableSizes
+  if (sizes?.length) {
+    const sorted = [...sizes].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    return sorted.length === 1 ? `EU ${sorted[0]}` : `EU ${sorted[0]}–${sorted[sorted.length - 1]}`
+  }
+  return `${product.availableVariantCount} ${t('available sizes')}`
+}
+
+export const formatVnd = (amount: number | string) =>
+  `${new Intl.NumberFormat(locale.value, { maximumFractionDigits: 0 }).format(typeof amount === 'string' ? BigInt(amount) : amount)}\u00a0₫`
 
 export const formatExpiry = (value: string) => new Intl.DateTimeFormat(locale.value, {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -29,6 +72,7 @@ export const pickupDisplayState = (task: Pick<PickupTask, 'orderStatus' | 'fulfi
 
 export const errorCopy = (error: unknown) => {
   if (error instanceof CheckoutStorageError) return t('Browser storage is unavailable. Enable it before checkout so a retry cannot create another order.')
+  if (error instanceof ReturnCommandStorageError) return t('Browser storage is unavailable. Enable it so the return action can be retried safely.')
   const apiError = error as ApiError
   if (error instanceof ApiError && apiError.code === 'CONCURRENCY_RETRY_REQUIRED') return t('This request conflicted with another operation. Try the same action again.')
   if (!(error instanceof ApiError) || apiError.status >= 500) return t('The service is temporarily unavailable. Please retry.')
@@ -37,12 +81,21 @@ export const errorCopy = (error: unknown) => {
   if (apiError.code === 'AUTH_RATE_LIMITED') return apiError.retryAfterSeconds
     ? t('Too many sign-in attempts. Try again in {seconds} seconds.', { seconds: apiError.retryAfterSeconds })
     : t('Too many sign-in attempts. Please try again later.')
+  if (apiError.code === 'REGISTRATION_RATE_LIMITED') return apiError.retryAfterSeconds
+    ? t('Too many registration attempts. Try again in {seconds} seconds.', { seconds: apiError.retryAfterSeconds })
+    : t('Too many registration attempts. Please try again later.')
   if (apiError.code === 'FIT_IMAGE_TOO_LARGE') return t('The image must be 5 MB or smaller.')
   if (apiError.code === 'FIT_IMAGE_FORMAT_UNSUPPORTED') return t('Only PNG or JPEG images up to 5 MB are accepted.')
   if (['FIT_IMAGE_INVALID', 'FIT_IMAGE_DIMENSIONS_INVALID'].includes(apiError.code)) return t('The image could not be used.')
   if (apiError.code === 'FIT_ANALYSIS_BUSY') return t('Fit analysis is busy. Please try again shortly.')
   if (apiError.code === 'VARIANT_UNAVAILABLE') return t('That variant is no longer available. Choose another size and try again.')
   if (apiError.code === 'IDENTITY_ALREADY_EXISTS') return t('An account with this login already exists.')
+  if (apiError.code === 'RETURN_WINDOW_EXPIRED') return t('The request deadline for this order has passed.')
+  if (apiError.code === 'RETURN_QUANTITY_EXCEEDED') return t('The requested quantity exceeds the remaining eligible quantity.')
+  if (apiError.code === 'EXCHANGE_VARIANT_INELIGIBLE') return t('This replacement is no longer eligible. Choose another size.')
+  if (apiError.code === 'RETURN_EXPIRED') return t('The replacement hold has expired.')
+  if (apiError.code === 'INVALID_REFUND_RECONCILIATION_EVIDENCE') return t('A signed, definitive VNPAY refund response is required.')
+  if (apiError.code === 'REVERSAL_RESOLUTION_INCOMPLETE') return t('The verified evidence cannot settle all affected reversals safely.')
   if (apiError.status === 404) return t('This record is no longer available. Refresh and try again.')
   if (apiError.status === 400) return t('Check the entered details and try again.')
   if (apiError.status === 409) return t('The state changed. Refresh before trying this action again.')
@@ -51,6 +104,8 @@ export const errorCopy = (error: unknown) => {
 
 export const cartErrorCopy = (error: unknown, items: CartItem[]) => {
   if (!(error instanceof ApiError)) return errorCopy(error)
+  if (error.code === 'COD_AMOUNT_LIMIT') return t('Pay cash on delivery for orders up to 5,000,000 VND.')
+  if (error.code === 'UNPAID_ORDER_LIMIT') return t('You already have two unpaid cash orders. Complete or cancel one before placing another.')
   const item = items.find(line => line.variantId === error.variantId)
   const line = item ? `${item.productName} · ${t('Size')} ${item.size} · ${item.sku}` : t('A cart item')
   if (['INSUFFICIENT_STOCK', 'INSUFFICIENT_INVENTORY'].includes(error.code)) return t('{line} no longer has the requested quantity. Reduce the quantity or remove it, then check again.', { line })
@@ -58,22 +113,17 @@ export const cartErrorCopy = (error: unknown, items: CartItem[]) => {
   if (error.code === 'NO_COMMON_PICKUP_LOCATION') return t('No single pickup location can supply this whole cart. Adjust the items or quantities and check again.')
   if (error.code === 'CART_AMOUNT_LIMIT') return t('This cart exceeds the payment limit of {amount}. Reduce the items or quantities and check again.', { amount: formatVnd(9999999999) })
   if (error.code === 'ZERO_PAYABLE_NOT_SUPPORTED') return t('Checkout with a zero total is not supported yet. Change the items or selected offer and request a fresh quote.')
-  if (['SHIPPING_DESTINATION_INVALID', 'ADDRESS_PROVINCE_UNKNOWN', 'ADDRESS_DISTRICT_UNKNOWN', 'ADDRESS_WARD_UNKNOWN'].includes(error.code)) return t('Choose a valid province, district, and ward.')
+  if (['SHIPPING_DESTINATION_INVALID', 'ADDRESS_PROVINCE_UNKNOWN', 'ADDRESS_DISTRICT_UNKNOWN', 'ADDRESS_WARD_UNKNOWN'].includes(error.code)) return t('Choose a valid delivery area.')
   if (error.code === 'SHIPPING_DESTINATION_UNSUPPORTED') return t('Delivery is not currently available for this destination.')
+  if (error.code === 'SHIPPING_ESTIMATE_RATE_LIMITED') return error.retryAfterSeconds
+    ? t('Too many shipping estimates. Try again in {seconds} seconds.', { seconds: error.retryAfterSeconds })
+    : t('Too many shipping estimates. Try again later.')
   if (error.code === 'SHIPPING_QUOTE_STALE') return t('Stock or delivery pricing changed. Request a fresh quote.')
   if (error.code === 'PROMOTION_QUOTE_STALE') return t('Automatic offers changed. Request a fresh quote before checkout.')
+  if (error.code === 'CHECKOUT_IN_ANOTHER_TAB') return t('Checkout or cart changed in another tab. Review the current cart before trying again.')
   if (['CART_QUOTE_EXPIRED', 'PRICE_QUOTE_EXPIRED'].includes(error.code)) return t('Your price confirmation expired. Request a fresh price, then try checkout again.')
   if (['IDEMPOTENCY_KEY_CONFLICT', 'PRICE_QUOTE_CONSUMED', 'CART_QUOTE_CONSUMED'].includes(error.code)) return t('This purchase needs verification. Open My Orders or retry the same checkout. Do not start a new purchase.')
-  return errorCopy(error)
-}
-
-export const checkoutErrorCopy = (error: unknown) => {
-  const apiError = error as ApiError
-  if (apiError.code === 'PRICE_QUOTE_EXPIRED') return t('Your price confirmation expired. Request a fresh price, then try checkout again.')
-  if (apiError.code === 'INSUFFICIENT_STOCK') return t('That pair was just reserved by someone else. Choose another available size or check again.')
-  if (apiError.code === 'VARIANT_NOT_SELLABLE') return t('This size is no longer available for checkout. Return to the size list and choose another.')
-  if (apiError.code === 'PRICE_QUOTE_CONSUMED') return t('This price confirmation has already been used. Request a fresh price before trying again.')
-  if (apiError.code === 'IDEMPOTENCY_KEY_CONFLICT') return t('This checkout request conflicts with an earlier submission. Refresh the price and try again.')
+  if (error.code.startsWith('VOUCHER_') || error.code === 'INVALID_VOUCHER_SELECTION') return voucherError(error)
   return errorCopy(error)
 }
 

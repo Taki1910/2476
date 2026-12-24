@@ -2,10 +2,10 @@
 
 ## Scope and authority
 
-The audited legacy application lives under `QLCHGiay/`. It is read-only
-reference material and is lower authority than current requirements, ADRs, and
-Blueprint rules. This document records reusable knowledge, not permission to
-copy its architecture.
+The audited legacy application is now in the sibling `../QLCHGiay/` directory,
+outside this repository. It is read-only reference material and is lower
+authority than current requirements, ADRs, and Blueprint rules. This document
+records reusable knowledge, not permission to copy its architecture.
 
 ## Legacy inventory
 

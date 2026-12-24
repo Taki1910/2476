@@ -1,7 +1,8 @@
+import { operationsApi } from './operations-api'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api } from './api'
+import { clearCsrfCache } from './api'
 import appSource from './App.vue?raw'
 import ProductPresentationSummary from './components/ProductPresentationSummary.vue'
 import { setLocale } from './i18n'
@@ -11,6 +12,7 @@ import viewSource from './views/ProductPresentationsView.vue?raw'
 
 describe('Product presentation contracts', () => {
   afterEach(() => {
+    clearCsrfCache()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -68,8 +70,8 @@ describe('Product presentation contracts', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'draft-1', entityVersion: 3 })))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.productPresentationState('product/1')
-    await api.saveProductPresentationDraft('product/1', {
+    await operationsApi.productPresentationState('product/1')
+    await operationsApi.saveProductPresentationDraft('product/1', {
       expectedDraftRevisionId: 'draft-1', expectedEntityVersion: 2,
       summaryVi: 'VI', summaryEn: 'EN',
     })
@@ -97,7 +99,7 @@ describe('Product presentation contracts', () => {
       expectedPublishedRevisionId: 'published-1',
     }
 
-    await expect(api.publishProductPresentation('product-1', command))
+    await expect(operationsApi.publishProductPresentation('product-1', command))
       .rejects.toMatchObject({ status: 409, code: 'PRESENTATION_CONFLICT' })
 
     expect(fetchMock).toHaveBeenCalledTimes(2)

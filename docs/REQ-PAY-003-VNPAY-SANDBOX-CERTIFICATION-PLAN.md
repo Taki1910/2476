@@ -1,8 +1,8 @@
 # REQ-PAY-003 — VNPAY Sandbox Certification Plan
 
-- Status: `PREPARED — NOT ADMITTED / NOT EXECUTED`
-- Prepared: 2026-10-13
-- Applies to: current modular-monolith payment boundary at migration head V36
+- Status: `PREPARED — SANDBOX NOT ADMITTED / NOT EXECUTED`
+- Prepared: 2026-10-13. Updated for ADR-0048 on 2026-12-12.
+- Applies to: payment and post-fulfillment reversal boundaries through migration V53
 - External provider calls, public exposure and database promotion authorized: **No**
 
 ## 1. Certification objective
@@ -10,8 +10,8 @@
 Produce external evidence that the existing VNPAY 2.1.0 integration works with
 merchant-issued sandbox configuration while preserving the already accepted
 Order, PaymentAttempt, reservation, promotion and inventory invariants. This is
-a deployment/certification gate, not a payment redesign and not authorization
-for refund, physical Return or exchange work.
+a deployment and certification gate. [ADR-0048](ADR/0048-return-refund-and-size-exchange.md)
+defines the included post-fulfillment reversal behavior and its sandbox acceptance cases.
 
 ## 2. Existing contract baseline
 
@@ -77,7 +77,7 @@ Compatibility items to resolve before or during the admitted campaign:
    from the public examples. The admitted operator must use the current workbook
    issued for the exact TMN code, not copied historical sample values.
 
-These are certification gaps, not evidence of a current V36 demo regression.
+These compatibility checks remain part of the merchant sandbox campaign.
 
 ## 4. Security and environment prerequisites
 
@@ -91,15 +91,19 @@ Before any real provider call:
    chat.
 3. Set `VNPAY_PAY_URL` and `VNPAY_API_URL` to the official sandbox HTTPS
    endpoints. Set `VNPAY_SERVER_IP` to the actual outbound server IP expected by
-   VNPAY.
-4. Provision a reviewed HTTPS origin reachable by VNPAY. Route only the required
-   callback path to `/api/v1/payments/vnpay/ipn`; keep operations/admin routes
-   private. Configure `VNPAY_RETURN_URL` to the HTTPS Return endpoint and
-   `VNPAY_FRONTEND_RESULT_URL` to the controlled SPA result page.
+   VNPAY. If the merchant workbook specifies a refund creator, set
+   `VNPAY_REFUND_CREATE_BY` for the signed `vnp_CreateBy` field. Its default is `shoe-commerce`.
+4. Provision a reviewed HTTPS origin for provider IPN at `/api/v1/payments/vnpay/ipn`.
+   Configure `VNPAY_RETURN_URL` to the browser-facing HTTPS path
+   `/api/v1/payments/vnpay/return`, and `VNPAY_FRONTEND_RESULT_URL` to the
+   controlled SPA result page. Scope provider ingress to the IPN path and keep
+   operations/admin routes private. The demo proxy's general `/api/` routing
+   requires an explicit public ingress boundary before sandbox use.
 5. Review TLS, reverse-proxy forwarding, rate limits, request-size limits,
    correlation logging and secret redaction. Do not enable a tunnel or public
    listener without separate approval and security review.
-6. Use an isolated disposable V36 SQL database with synthetic test identities.
+6. Use an isolated disposable SQL Server database with synthetic test identities.
+   Apply all migrations from the candidate release. The locally verified head is V53.
    Never run the campaign against `shoe_commerce`, the protected V35 databases
    or the current demo candidate.
 7. Use only the current official sandbox test accounts/cards. No real card,
@@ -107,9 +111,24 @@ Before any real provider call:
 8. Record outbound connectivity, DNS/TLS and callback reachability without
    logging signed URLs, HashSecret, full card data or OTP values.
 
-Current readiness on 2026-10-13: all six VNPAY runtime variables inspected for
-this shell were absent; no approved public HTTPS callback or tunnel exists; no
-provider connectivity or mutation call was made.
+Readiness rechecked on 2026-12-12. No `VNPAY_*` environment variables were
+present in the local process, and the campaign still requires an approved HTTPS
+callback deployment. Local acceptance used test providers and loopback endpoints.
+
+Run this presence check in the shell that will start the sandbox candidate. It
+reports variable names and makes no network requests. Review the endpoint values
+in the deployment configuration. Use the default Spring profile or an approved
+profile set excluding `demo` and `test` so PAY, QueryDr and refunds all use VNPAY
+adapters. The demo Compose configuration activates `demo`. The `test` profile
+uses VNPAY PAY signing and verification with local QueryDr and reversal adapters.
+
+```powershell
+$required = @('VNPAY_TMN_CODE', 'VNPAY_HASH_SECRET', 'VNPAY_PAY_URL', 'VNPAY_API_URL',
+              'VNPAY_SERVER_IP', 'VNPAY_RETURN_URL', 'VNPAY_FRONTEND_RESULT_URL')
+$required | ForEach-Object {
+    [pscustomobject]@{ Name = $_; Present = -not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) }
+}
+```
 
 ## 5. Certification matrix
 
@@ -120,19 +139,21 @@ until merchant configuration exists.
 | Cat. | Scenario | Expected behavior and invariants | Required environment | Evidence / pass criteria |
 |---|---|---|---|---|
 | A | PAY URL canonicalization and tamper detection | Exact server-owned amount ×100, GMT+7 dates, stable sorted HMAC-SHA512; tampering rejected | Unit test only | Known signature fixtures pass; secret never appears |
-| A | Return vs IPN authority | Return redirects to SPA without mutation; only verified IPN may resolve Attempt | Local HTTP + disposable SQL | Return leaves Attempt/Order/reservation unchanged; IPN tests pass |
+| A | Return vs verified processing | Return redirects to SPA without mutation. Signed IPN or authorized QueryDr applies verified payment evidence | Local HTTP + disposable SQL | Return leaves Attempt/Order/reservation unchanged; IPN and QueryDr tests pass |
 | A | Success, failure, duplicate and replay | Success commits reservation once; failure preserves eligible reservation; exact replay is a no-op | Disposable SQL | One authoritative transition/audit; no duplicate redemption or inventory effect |
 | A | Late/out-of-order success | Cancelled/expired Order stays terminal; Attempt becomes `REVIEW_REQUIRED` | Disposable SQL | No Order reopen, re-reserve or stock recreation |
 | A | QueryDr signing/result verification | Exact checksum order; merchant/reference/amount/type/known transaction match; invalid evidence changes nothing | Unit test only | Provider/service tests pass with safe errors |
 | A | QueryDr idempotency and contention | One provider query per command; same-key replay reuses outcome; saved evidence survives local retry | Unit + disposable SQL | No second query/attempt/business effect; AUD-01 503 contract retained |
 | A | Provider unavailable/timeout mapping | Safe 503; no raw HTTP, JDBC or secret detail | Unit test only | `PAYMENT_PROVIDER_UNAVAILABLE`; no secret in body/log assertion |
-| B | Release-artifact SQL regression | Re-run payment/reconciliation/expiry/cancellation/concurrency cases on a fresh V36 database | Disposable SQL Server database | All focused tests pass; Flyway 36/36; zero invariant violations |
+| B | Release-artifact SQL regression | Re-run payment, reconciliation, expiry, cancellation and concurrency cases against the candidate migration head | Disposable SQL Server database | All focused tests pass; Flyway reaches the candidate head; zero invariant violations |
 | B | Exact deployed proxy/client-IP behavior | Initiation records a valid bounded client IP and signed request remains stable behind the reviewed proxy | Isolated deployed runtime | Stored IP and generated field match approved forwarding policy |
 | B | Official boundary-length fixtures | Exercise 8-char TMN, 1–15 digit transaction number and optional QueryDr command behavior | Unit/contract fixture | Behavior matches the current merchant SIT specification |
 | C/E | Successful NCB sandbox payment | Redirect completes; Return displays pending/known Attempt; verified provider result resolves to paid exactly once | Merchant TMN/secret, official test card, outbound HTTPS | VNPAY transaction reference, redacted request/response evidence, Attempt `SUCCEEDED`, Order `PAID`, reservation `COMMITTED` |
 | C/E | Declined/insufficient-funds payment | Definitive failure changes only Attempt; deliberate new-key retry remains possible | Merchant config + official failure card | Attempt `FAILED`; Order/reservation unchanged; no duplicate Attempt for replay |
 | C/E | Customer cancel and payment expiry | Non-success result cannot pay Order; expired hold releases according to existing lifecycle | Merchant config + official scenario | Terminal states and inventory/promotion capacity remain coherent |
 | C/E | QueryDr paid/failed/unresolved | Signed live response is interpreted separately by response code and transaction status | Merchant config + existing sandbox transaction | Exact target only; no new attempt; unresolved result causes no business mutation |
+| C/E | Sequential partial refunds (`03`) | Two inspected refunds settle sequentially against one captured `vnp_TxnRef` within the approved entitlement | Merchant config and a captured sandbox order with two independently returnable units | Record two distinct merchant request IDs and provider reversal numbers. Confirm each signed type, amount and terminal outcome, the two closed returns, and the combined financial and reporting effect |
+| C/E | Full refund (`02`) after a definitive failure | A fresh attempt uses the original amount and an independent merchant request ID after the previous attempt is conclusively failed | A separate captured sandbox order and a definitive-failure scenario supported by the merchant SIT workbook | Record the signed definitive failure and release first. Then confirm the new request's signed result and one final financial effect. Keep an uncertain attempt reserved and pending reconciliation |
 | C/E | Provider timeout/unavailable | No automatic provider retry; status is queried before any deliberate follow-up | Controlled network fault in sandbox runtime | Safe 503/audit; no duplicate outbound request or charge-capable state |
 | D/E | Initial public IPN delivery | HTTPS callback validates and applies the signed result | Approved public HTTPS IPN + merchant config | VNPAY receives JSON `00`; local transition and audit commit atomically |
 | D/E | Duplicate IPN retry | Exact repeat returns `02` and creates no duplicate effect | Public HTTPS IPN | Same terminal facts/counts before and after replay |
@@ -147,18 +168,26 @@ sandbox campaign.
 
 1. Approve scope, public callback architecture and isolated database name.
 2. Inject merchant secrets out-of-band and verify presence only, never values.
-3. Run category B and resolve the two compatibility items above.
+3. Run category B and verify the compatibility items against the merchant SIT workbook.
 4. Prove HTTPS IPN reachability with a non-financial health mechanism agreed in
    the deployment design; do not synthesize a provider success.
 5. Execute one official success, one official failure and one cancel/expiry case.
 6. Verify duplicate and delayed IPN behavior, then QueryDr against the created
    sandbox references.
-7. Reconcile database/audit/inventory evidence, remove public exposure and
+7. Execute the ADR-0048 sequential partial refunds and full-refund retry cases.
+   For each attempt, record the capture reference, merchant request ID, provider
+   reversal number when available, operation type, amount, response code,
+   transaction status, time, and correlated local state. Preserve unrecognized
+   or ambiguous evidence for reconciliation. An exhausted test account or a
+   merchant workbook with no definitive-failure scenario leaves that case open.
+8. Reconcile database/audit/inventory evidence, remove public exposure and
    credentials, delete only the explicitly disposable database, and publish a
    redacted certification report.
 
 ## 7. Completion rule
 
 REQ-PAY-003 remains `planned` until categories B–E applicable to the admitted
-campaign pass with redacted provider and database evidence. Local mocks, unit
-tests, a generated payment URL or a browser Return alone cannot complete it.
+campaign pass with redacted provider and database evidence. The V53 local SQL,
+HTTP and Chromium receipts are recorded in the [project checkpoint](../.agent/CURRENT_STATE.md).
+The remaining external gates require the merchant-issued sandbox configuration
+and a reviewed callback deployment.

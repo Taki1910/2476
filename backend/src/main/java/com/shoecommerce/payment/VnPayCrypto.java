@@ -17,8 +17,12 @@ final class VnPayCrypto {
 
     VnPayCrypto(@Value("${payment.vnpay.hash-secret:}") String secret) { this.secret = secret; }
 
-    String hmac(String value) {
+    void requireSigningSecret() {
         if (secret.isEmpty()) throw new PaymentProviderUnavailableException("VNPAY signing secret is missing");
+    }
+
+    String hmac(String value) {
+        requireSigningSecret();
         try {
             Mac mac = Mac.getInstance("HmacSHA512");
             mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA512"));
@@ -35,6 +39,10 @@ final class VnPayCrypto {
         } catch (IllegalArgumentException exception) {
             return false;
         }
+    }
+
+    static String transactionNumber(String value) {
+        return value.isBlank() || value.matches("0+") ? null : value;
     }
 
     static String sha256(String value) {

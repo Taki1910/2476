@@ -19,7 +19,7 @@ Stale write or publication expectations return HTTP 409 with
 
 The supported sections are `HERO_BANNER`, `PRODUCT_COLLECTION` and
 `PROMOTION_SPOTLIGHT`. Copy is managed in Vietnamese and English. Media uses a
-fixed key mapped to an existing `/products/*.png` asset. CTA destinations are
+fixed key mapped to a bundled image under `/products/`. CTA destinations are
 limited to `PRODUCT_DETAIL`, `CATALOG_SEARCH`, `PROMOTION_DETAIL` and `OFFERS`;
 URLs and HTML are not accepted.
 

@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
 import { onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { api, type ManagerProductListItem } from '../api'
+import { type ManagerProductListItem } from '../api'
 import { errorCopy, formatVnd } from '../format'
 import { statusLabel, t } from '../i18n'
 
@@ -17,7 +19,7 @@ const draft = reactive({ name: '', category: '', collection: '', heroImage: '', 
 async function load() {
   loading.value = true
   error.value = ''
-  try { products.value = await api.managerCatalog(query.value.trim()) }
+  try { products.value = await operationsApi.managerCatalog(query.value.trim()) }
   catch (reason) { error.value = errorCopy(reason) }
   finally { loading.value = false }
 }
@@ -33,7 +35,7 @@ async function createProduct() {
   if (!draft.name.trim()) { error.value = t('Enter a product name.'); return }
   creating.value = true; error.value = ''
   try {
-    const created = await api.createManagerProduct({
+    const created = await operationsApi.createManagerProduct({
       name: draft.name.trim(), category: draft.category.trim() || null,
       collection: draft.collection.trim() || null, heroImage: draft.heroImage.trim() || null,
       primaryImage: draft.primaryImage.trim() || null,

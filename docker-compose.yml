@@ -41,8 +41,12 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
       SESSION_COOKIE_SECURE: "false"
       VNPAY_FRONTEND_RESULT_URL: ${VNPAY_FRONTEND_RESULT_URL:-http://localhost:8088/payment/result}
-    ports:
-      - "${BACKEND_PORT:-8080}:8080"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      SERVER_TRUSTED_PROXY_IPS: 172.30.47.2/32
+    networks:
+      default: {}
+      proxy:
+        ipv4_address: 172.30.47.3
 
   frontend:
     build:
@@ -50,8 +54,20 @@ services:
       dockerfile: Dockerfile
     depends_on:
       - backend
+    environment:
+      STOREFRONT_PUBLIC_PORT: ${FRONTEND_PORT:-8088}
     ports:
       - "${FRONTEND_PORT:-8088}:80"
+
+    networks:
+      proxy:
+        ipv4_address: 172.30.47.2
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.30.47.0/29
 
 volumes:
   sqlserver-data:

@@ -1,6 +1,7 @@
 package com.shoecommerce.payment;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
@@ -21,6 +22,7 @@ import com.shoecommerce.platform.api.ResourceNotFoundException;
 
 @Service
 public class PaymentReconciliationService {
+    private static final Duration QUERY_WINDOW = Duration.ofMinutes(2);
     private final AuthorizationPolicy authorization;
     private final PaymentAttemptRepository attempts;
     private final PaymentReconciliationCommandRepository commands;
@@ -46,6 +48,7 @@ public class PaymentReconciliationService {
         String key = key(rawKey);
         Work work = prepareWork(actor, attemptId, key);
         if (work.view() != null) return work.view();
+        if (work.unavailable()) throw new PaymentProviderUnavailableException("previous QueryDr did not complete");
         if (work.dispatch()) {
             PaymentQueryProvider.Result result;
             try {
@@ -57,25 +60,29 @@ public class PaymentReconciliationService {
                 transactions.executeWithoutResult(status -> providerUnavailable(work.commandId()));
                 throw exception;
             }
-            transactions.executeWithoutResult(status -> record(work.commandId(), result));
+            PaymentEvidenceWrite.record(() ->
+                    transactions.executeWithoutResult(status -> record(work.commandId(), result)));
         }
-        return transactions.execute(status -> apply(actor, work.commandId()));
+        var facts = facts(attemptId);
+        return transactions.execute(status -> apply(actor, work.commandId(), context(facts)));
     }
 
     private Work prepareWork(SessionPrincipal actor, UUID attemptId, String key) {
+        authorization.requirePermission(actor, PermissionCode.PAYMENT_RECONCILE);
+        var facts = facts(attemptId);
         try {
-            return transactions.execute(status -> prepare(actor, attemptId, key));
+            return transactions.execute(status -> prepare(actor, attemptId, key, context(facts)));
         } catch (DataIntegrityViolationException exception) {
             boolean claimed = Boolean.TRUE.equals(transactions.execute(status -> commands
                     .findByActorAccountPublicIdAndIdempotencyKey(actor.publicId(), key).isPresent()));
             if (!claimed) throw exception;
-            return transactions.execute(status -> prepare(actor, attemptId, key));
+            var refreshed = facts(attemptId);
+            return transactions.execute(status -> prepare(actor, attemptId, key, context(refreshed)));
         }
     }
 
-    private Work prepare(SessionPrincipal actor, UUID attemptId, String key) {
+    private Work prepare(SessionPrincipal actor, UUID attemptId, String key, Context context) {
         authorization.requirePermission(actor, PermissionCode.PAYMENT_RECONCILE);
-        Context context = context(attemptId);
         authorization.requireLocationAccess(actor, context.location().publicId());
         PaymentReconciliationCommand known = commands
                 .findByActorAccountPublicIdAndIdempotencyKey(actor.publicId(), key).orElse(null);
@@ -83,21 +90,29 @@ public class PaymentReconciliationService {
             PaymentReconciliationCommand command = commands.findLockedByPublicId(known.publicId()).orElseThrow();
             if (!command.target(attemptId)) throw new BusinessConflictException("IDEMPOTENCY_KEY_CONFLICT",
                     "This idempotency key belongs to another payment reconciliation target.");
-            if (command.completed()) return new Work(command.publicId(), false, null, view(command, context, true));
+            if (command.completed()) return new Work(command.publicId(), false, false, null, view(command, context, true));
             if (command.mismatch()) throw mismatchConflict();
-            if (command.evidenceRecorded()) return new Work(command.publicId(), false, null, null);
-            if (command.providerUnavailable()) throw new PaymentProviderUnavailableException("previous QueryDr failed");
+            if (command.evidenceRecorded()) return new Work(command.publicId(), false, false, null, null);
+            var now = clock.instant();
+            if (command.querying() && !now.isBefore(command.createdAt().plus(QUERY_WINDOW))) {
+                command.providerUnavailable(now);
+            }
+            if (command.providerUnavailable()) return new Work(command.publicId(), false, true, null, null);
             throw new BusinessConflictException("PAYMENT_RECONCILIATION_IN_PROGRESS",
                     "This payment reconciliation request is already in progress.");
         }
         requireEligible(context.facts());
         PaymentReconciliationCommand command = commands.saveAndFlush(PaymentReconciliationCommand.create(
                 attemptId, actor.publicId(), key, requestId(), clock.instant()));
-        return new Work(command.publicId(), true, request(command, context.facts()), null);
+        return new Work(command.publicId(), true, false, request(command, context.facts()), null);
     }
 
     private void record(UUID commandId, PaymentQueryProvider.Result result) {
-        commands.findLockedByPublicId(commandId).orElseThrow().record(result, clock.instant());
+        PaymentReconciliationCommand command = commands.findLockedByPublicId(commandId).orElseThrow();
+        if (command.providerUnavailable()) {
+            throw new PaymentProviderUnavailableException("QueryDr command closed before the result was saved");
+        }
+        if (command.querying()) command.record(result, clock.instant());
     }
     private void mismatch(UUID commandId) {
         PaymentReconciliationCommand command = commands.findLockedByPublicId(commandId).orElseThrow();
@@ -108,20 +123,21 @@ public class PaymentReconciliationService {
         if (command.querying()) command.providerUnavailable(clock.instant());
     }
 
-    private View apply(SessionPrincipal actor, UUID commandId) {
+    private View apply(SessionPrincipal actor, UUID commandId, Context context) {
         PaymentReconciliationCommand command = commands.findLockedByPublicId(commandId).orElseThrow();
-        Context context = context(command.paymentAttemptPublicId());
+        if (!command.target(context.facts().getAttemptId())) throw mismatchConflict();
         authorization.requirePermission(actor, PermissionCode.PAYMENT_RECONCILE);
         authorization.requireLocationAccess(actor, context.location().publicId());
         if (command.completed()) return view(command, context, true);
         PaymentQueryProvider.Result queried = command.result();
-        String previous = context.facts().getStatus();
+        var locked = paymentResults.lockAttempt(context.orderId(), context.facts().getAttemptId());
+        String previous = locked.attempt().status();
         boolean applied = false;
-        if (!context.reviewRequired()) {
+        if (!locked.attempt().reviewRequired()) {
             PaymentProvider.VerifiedResult verified = verified(context.facts(), queried);
             VerifiedPaymentResultService.Result result = switch (queried.outcome()) {
-                case CONFIRMED_PAID, CONFIRMED_FAILED -> paymentResults.apply(verified);
-                case REVIEW_REQUIRED -> paymentResults.applyReview(verified);
+                case CONFIRMED_PAID, CONFIRMED_FAILED -> paymentResults.apply(verified, locked);
+                case REVIEW_REQUIRED -> paymentResults.applyReview(verified, locked);
                 case UNRESOLVED -> VerifiedPaymentResultService.Result.ALREADY_PROCESSED;
             };
             if (result == VerifiedPaymentResultService.Result.NOT_FOUND
@@ -130,8 +146,7 @@ public class PaymentReconciliationService {
             }
             applied = result == VerifiedPaymentResultService.Result.APPLIED;
         }
-        String current = context.reviewRequired() || queried.outcome() == PaymentQueryProvider.Outcome.UNRESOLVED
-                ? previous : attempts.findByPublicId(context.facts().getAttemptId()).orElseThrow().status();
+        String current = locked.attempt().status();
         command.complete(previous, current, applied, clock.instant());
         if (applied || queried.outcome() == PaymentQueryProvider.Outcome.UNRESOLVED
                 || queried.outcome() == PaymentQueryProvider.Outcome.REVIEW_REQUIRED) {
@@ -145,10 +160,13 @@ public class PaymentReconciliationService {
         return view(command, context, false);
     }
 
-    private Context context(UUID attemptId) {
+    private PaymentAttemptRepository.ReconciliationFacts facts(UUID attemptId) {
         if (attemptId == null) throw new ResourceNotFoundException("PAYMENT_ATTEMPT_NOT_FOUND", "Payment attempt not found.");
-        PaymentAttemptRepository.ReconciliationFacts facts = attempts.findReconciliationFacts(attemptId)
+        return attempts.findReconciliationFacts(attemptId)
                 .orElseThrow(() -> new ResourceNotFoundException("PAYMENT_ATTEMPT_NOT_FOUND", "Payment attempt not found."));
+    }
+
+    private Context context(PaymentAttemptRepository.ReconciliationFacts facts) {
         Location location = locations.findByPublicId(facts.getLocationId()).orElseThrow();
         return new Context(facts, location);
     }
@@ -202,9 +220,9 @@ public class PaymentReconciliationService {
 
     private record Context(PaymentAttemptRepository.ReconciliationFacts facts, Location location) {
         UUID orderId() { return facts.getOrderId(); }
-        boolean reviewRequired() { return "REVIEW_REQUIRED".equals(facts.getStatus()); }
     }
-    private record Work(UUID commandId, boolean dispatch, PaymentQueryProvider.Request request, View view) { }
+    private record Work(UUID commandId, boolean dispatch, boolean unavailable, PaymentQueryProvider.Request request,
+            View view) { }
     public record View(UUID attemptId, UUID orderId, String providerReference, String previousState,
             String currentState, String outcome, boolean resolved, boolean replayed) { }
 }

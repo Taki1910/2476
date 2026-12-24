@@ -60,6 +60,15 @@ class MerchandisingAssistantServiceTest {
     }
 
     @Test
+    void rejectsNullProductIdsBeforeLoadingEvidence() {
+        assertThatThrownBy(() -> service.rewriteCopy(actor,
+                request(java.util.Arrays.asList(PRODUCT_ID, null), null)))
+                .isInstanceOf(InvalidRequestException.class).extracting("code")
+                .isEqualTo("MERCHANDISING_AI_PRODUCTS_INVALID");
+        verify(recommendations, never()).evidence(any(), any());
+    }
+
+    @Test
     void resolvesOnlySelectedBackendEvidenceAndTreatsInjectionNameAsData() {
         Candidate candidate = candidate();
         when(recommendations.evidence(actor, List.of(PRODUCT_ID))).thenReturn(List.of(candidate));

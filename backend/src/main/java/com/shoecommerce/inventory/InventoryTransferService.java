@@ -5,6 +5,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -14,13 +18,17 @@ import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.branch.Location;
 import com.shoecommerce.branch.LocationRepository;
 import com.shoecommerce.catalog.ProductVariant;
 import com.shoecommerce.catalog.ProductVariantRepository;
+import com.shoecommerce.fulfillment.ExchangeHoldExpiryService;
 import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.PermissionCode;
 import com.shoecommerce.identity.SessionPrincipal;
@@ -42,11 +50,14 @@ public class InventoryTransferService {
     private final AuditWriter audit;
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final ExchangeHoldExpiryService exchangeExpiry;
+    private final TransactionTemplate transactions;
 
     InventoryTransferService(InventoryTransferRepository transfers, InventoryTransferCommandRepository commands,
             InventoryBalanceRepository balances, StockMovementRepository movements,
             ProductVariantRepository variants, LocationRepository locations, UserAccountRepository accounts,
-            AuthorizationPolicy authorization, AuditWriter audit, JdbcTemplate jdbc, Clock clock) {
+            AuthorizationPolicy authorization, AuditWriter audit, JdbcTemplate jdbc, Clock clock,
+            ExchangeHoldExpiryService exchangeExpiry, PlatformTransactionManager transactionManager) {
         this.transfers = transfers;
         this.commands = commands;
         this.balances = balances;
@@ -58,6 +69,8 @@ public class InventoryTransferService {
         this.audit = audit;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.exchangeExpiry = exchangeExpiry;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -88,11 +101,26 @@ public class InventoryTransferService {
         return view(transfer, valid.source(), valid.destination(), false);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public TransferView dispatch(SessionPrincipal actor, UUID transferId, String rawKey) {
-        lockActor(actor);
         authorization.requirePermission(actor, PermissionCode.INVENTORY_TRANSFER);
         String key = key(rawKey);
+        if (commands.findByActorIdAndKey(actor.publicId(), key).isEmpty()) {
+            transfers.findByPublicId(transferId)
+                    .filter(transfer -> transfer.status() == InventoryTransfer.Status.DRAFT)
+                    .ifPresent(transfer -> {
+                        Locations scope = locations(transfer);
+                        requireScopes(actor, scope.source(), scope.destination());
+                        var variantIds = transfer.lines().stream().map(InventoryTransferLine::variantId).toList();
+                        exchangeExpiry.expireForStock(variantIds, scope.source().publicId());
+                    });
+        }
+        return transactions.execute(status -> dispatchLocked(actor, transferId, key));
+    }
+
+    private TransferView dispatchLocked(SessionPrincipal actor, UUID transferId, String key) {
+        lockActor(actor);
+        authorization.requirePermission(actor, PermissionCode.INVENTORY_TRANSFER);
         String fingerprint = fingerprint("DISPATCH", transferId);
         InventoryTransferCommand known = commands.findByActorIdAndKey(actor.publicId(), key).orElse(null);
         if (known != null) return replay(known, InventoryTransferCommand.Action.DISPATCH, fingerprint, actor);
@@ -100,7 +128,7 @@ public class InventoryTransferService {
         Locations scope = locations(transfer);
         requireScopes(actor, scope.source(), scope.destination());
         requireStatus(transfer, InventoryTransfer.Status.DRAFT);
-        LockedBalances locked = lockBalances(transfer, scope, true);
+        LockedBalances locked = lockBalances(transfer, List.of(scope.source()), false);
         for (InventoryTransferLine line : transfer.lines()) {
             InventoryBalance source = locked.get(line.variantId(), transfer.sourceLocationId());
             if (source == null || line.requestedQuantity() > source.available()) {
@@ -140,7 +168,7 @@ public class InventoryTransferService {
         Locations scope = locations(transfer);
         requireScopes(actor, scope.source(), scope.destination());
         requireStatus(transfer, InventoryTransfer.Status.DISPATCHED);
-        LockedBalances locked = lockBalances(transfer, scope, true);
+        LockedBalances locked = lockBalances(transfer, List.of(scope.destination()), true);
         Instant now = clock.instant();
         for (InventoryTransferLine line : transfer.lines()) {
             InventoryBalance destination = locked.get(line.variantId(), transfer.destinationLocationId());
@@ -170,8 +198,9 @@ public class InventoryTransferService {
     @Transactional(readOnly = true)
     public List<TransferView> list(SessionPrincipal actor) {
         authorization.requirePermission(actor, PermissionCode.INVENTORY_TRANSFER);
-        List<UUID> ids = jdbc.queryForList("""
-                SELECT TOP (100) transfers.public_id FROM inventory_transfer transfers
+        return jdbc.query("""
+                WITH visible AS (
+                SELECT TOP (100) transfers.* FROM inventory_transfer transfers
                 WHERE EXISTS (SELECT 1 FROM iam_staff_assignment source_scope
                     JOIN org_location source_location ON source_location.id=source_scope.location_id
                     JOIN org_branch source_branch ON source_branch.id=source_location.branch_id
@@ -182,13 +211,49 @@ public class InventoryTransferService {
                     JOIN org_branch destination_branch ON destination_branch.id=destination_location.branch_id
                     WHERE destination_scope.account_id=? AND destination_scope.active=1 AND destination_location.enabled=1
                       AND destination_branch.enabled=1 AND destination_location.public_id=transfers.destination_location_public_id)
-                ORDER BY transfers.created_at DESC, transfers.public_id
-                """, UUID.class, actor.accountId(), actor.accountId());
-        return ids.stream().map(id -> {
-            InventoryTransfer transfer = transfers.findByPublicId(id).orElseThrow();
-            Locations scope = locations(transfer);
-            return view(transfer, scope.source(), scope.destination(), false);
-        }).toList();
+                ORDER BY CASE transfers.status WHEN 'DISPATCHED' THEN 0 WHEN 'DRAFT' THEN 1 ELSE 2 END,
+                         transfers.created_at DESC, transfers.public_id
+                )
+                SELECT visible.public_id, source.public_id source_id, source.code source_code, source.name source_name,
+                       destination.public_id destination_id, destination.code destination_code,
+                       destination.name destination_name, visible.status, visible.created_at, visible.dispatched_at,
+                       visible.received_at, line.variant_public_id, variant.sku, line.requested_quantity,
+                       line.dispatched_quantity, line.received_quantity
+                FROM visible
+                JOIN org_location source ON source.public_id=visible.source_location_public_id
+                JOIN org_location destination ON destination.public_id=visible.destination_location_public_id
+                LEFT JOIN inventory_transfer_line line ON line.transfer_id=visible.id
+                LEFT JOIN catalog_product_variant variant ON variant.public_id=line.variant_public_id
+                ORDER BY CASE visible.status WHEN 'DISPATCHED' THEN 0 WHEN 'DRAFT' THEN 1 ELSE 2 END,
+                         visible.created_at DESC, visible.public_id, line.id
+                """, rows -> {
+            List<TransferView> results = new ArrayList<>();
+            UUID lastId = null;
+            List<LineView> lines = new ArrayList<>();
+            while (rows.next()) {
+                UUID id = rows.getObject("public_id", UUID.class);
+                if (!id.equals(lastId)) {
+                    lastId = id;
+                    lines = new ArrayList<>();
+                    LocalDateTime dispatched = rows.getObject("dispatched_at", LocalDateTime.class);
+                    LocalDateTime received = rows.getObject("received_at", LocalDateTime.class);
+                    results.add(new TransferView(id, rows.getObject("source_id", UUID.class),
+                            rows.getString("source_code"), rows.getString("source_name"),
+                            rows.getObject("destination_id", UUID.class), rows.getString("destination_code"),
+                            rows.getString("destination_name"), rows.getString("status"),
+                            rows.getObject("created_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
+                            dispatched == null ? null : dispatched.toInstant(ZoneOffset.UTC),
+                            received == null ? null : received.toInstant(ZoneOffset.UTC),
+                            Collections.unmodifiableList(lines), false));
+                }
+                UUID variantId = rows.getObject("variant_public_id", UUID.class);
+                if (variantId != null) {
+                    lines.add(new LineView(variantId, rows.getString("sku"), rows.getLong("requested_quantity"),
+                            rows.getLong("dispatched_quantity"), rows.getLong("received_quantity")));
+                }
+            }
+            return List.copyOf(results);
+        }, actor.accountId(), actor.accountId());
     }
 
     @Transactional(readOnly = true)
@@ -259,15 +324,16 @@ public class InventoryTransferService {
         return new ValidCreate(source, destination, request.lines());
     }
 
-    private LockedBalances lockBalances(InventoryTransfer transfer, Locations scope, boolean createDestination) {
+    private LockedBalances lockBalances(InventoryTransfer transfer, List<Location> targetLocations, boolean createDestination) {
         List<UUID> ids = transfer.lines().stream().map(InventoryTransferLine::variantId).toList();
         List<ProductVariant> lockedVariants = variants.findAllLockedByPublicId(ids);
         if (lockedVariants.size() != ids.size()) throw new ResourceNotFoundException("VARIANT_NOT_FOUND", "Variant not found.");
-        List<Location> orderedLocations = List.of(scope.source(), scope.destination()).stream()
+        List<Location> orderedLocations = targetLocations.stream()
                 .sorted(Comparator.comparing(Location::id)).toList();
         Map<BalanceKey, InventoryBalance> locked = new HashMap<>();
-        for (Location location : orderedLocations) {
-            for (ProductVariant variant : lockedVariants) {
+        // Lock in (variant.id, location.id) order to match checkout reservation locking and avoid deadlocks.
+        for (ProductVariant variant : lockedVariants) {
+            for (Location location : orderedLocations) {
                 InventoryBalance balance = balances.findLockedByVariantAndLocation(variant, location).orElse(null);
                 if (balance == null && createDestination && location.publicId().equals(transfer.destinationLocationId())) {
                     balance = balances.saveAndFlush(InventoryBalance.create(variant, location, 0, clock.instant()));

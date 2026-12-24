@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { api, type PickupTask } from '../api'
+import { type PickupTask } from '../api'
 import { errorCopy, formatDateTime, pickupDisplayState } from '../format'
 import { messageLabel, t } from '../i18n'
+import { hasPermission } from '../session'
+import ReturnWorkQueue from '../components/ReturnWorkQueue.vue'
 
 const tasks = ref<PickupTask[]>([])
 const loading = ref(true)
@@ -24,7 +28,7 @@ const counts = computed(() => Object.fromEntries(['PENDING', 'PICKING', 'PREPARE
 
 async function load() {
   loading.value = true; error.value = ''
-  try { tasks.value = await api.pickupQueue() }
+  try { tasks.value = await operationsApi.pickupQueue() }
   catch (reason) { error.value = errorCopy(reason) }
   finally { loading.value = false }
 }
@@ -40,8 +44,10 @@ onMounted(load)
   <div class="operations-page">
     <header class="operations-heading">
       <div><h1>{{ t('What needs action?') }}</h1></div>
-      <p>{{ t('Paid pickup and delivery orders in your active location assignments. Terminal orders remain visible as evidence.') }}</p>
+      <p>{{ t('Pickup and delivery orders in your assigned locations.') }}</p>
     </header>
+
+    <ReturnWorkQueue v-if="hasPermission('FULFILL_ORDER')" />
 
     <div v-if="loading" class="queue-loading" role="status"><span class="loader-mark"></span>{{ t('Loading fulfillment work…') }}</div>
     <section v-else-if="error" class="inline-state" role="alert">
@@ -50,7 +56,7 @@ onMounted(load)
     </section>
     <section v-else-if="tasks.length === 0" class="queue-empty">
       <p class="state-code">0</p><h2>{{ t('No fulfillment work in your locations.') }}</h2>
-      <p>{{ t('New paid pickup and delivery orders appear here when they match an active assignment.') }}</p>
+      <p>{{ t('Pickup and delivery orders in your assigned locations.') }}</p>
     </section>
     <template v-else>
       <dl class="queue-metrics" :aria-label="t('Fulfillment status summary')">
@@ -69,7 +75,7 @@ onMounted(load)
         <li v-for="task in visibleTasks" :key="task.orderId">
           <RouterLink :to="`/operations/fulfillments/${task.orderId}`" class="pickup-row">
             <div class="pickup-priority"><span :data-status="pickupDisplayState(task)"></span>{{ label(pickupDisplayState(task)) }}</div>
-            <div class="pickup-item"><strong>{{ t(task.fulfillmentType === 'DELIVERY' ? 'Delivery' : 'Pickup') }} · {{ t('{variants} variants · {quantity} units', { variants: task.itemCount, quantity: task.quantity }) }}</strong><span v-for="item in task.items" :key="item.sku">{{ item.sku }} · {{ t('Size') }} {{ item.size }}<template v-if="item.color"> · {{ t(item.color) }}</template> · {{ t('Quantity') }} {{ item.quantity }}</span><time v-if="task.createdAt" :datetime="task.createdAt">{{ formatDateTime(task.createdAt) }}</time></div>
+            <div class="pickup-item"><strong>{{ t(task.fulfillmentType === 'DELIVERY' ? 'Delivery' : 'Pickup') }} · {{ t('{variants} variants · {quantity} units', { variants: task.itemCount, quantity: task.quantity }) }}</strong><span v-if="task.orderStatus === 'PENDING_PAYMENT'">{{ t(task.paymentMethod === 'COD' ? 'Cash on delivery' : 'Pay at pickup') }}</span><span v-for="item in task.items" :key="item.sku">{{ item.sku }} · {{ t('Size') }} {{ item.size }}<template v-if="item.color"> · {{ t(item.color) }}</template> · {{ t('Quantity') }} {{ item.quantity }}</span><time v-if="task.createdAt" :datetime="task.createdAt">{{ formatDateTime(task.createdAt) }}</time></div>
             <div class="pickup-location"><strong>{{ t(task.locationName) }}</strong><span>{{ task.branchCode }} / {{ task.locationCode }}</span></div>
             <code>{{ task.orderId.slice(0, 8) }}</code>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>

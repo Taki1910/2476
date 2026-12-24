@@ -275,14 +275,12 @@ requirements:
     area: Fulfillment
     requirement: Add production return/exchange workflow with eligible inspection, restock and refund coordination.
     source: docs/PROJECT_OVERVIEW.md; docs/FINAL_FREEZE.md
-    status: planned
-    scope_disposition: future_scope
+    status: in_progress
     graduation_blocker: false
-    activation: explicit_new_admission_required
     introduced: unknown (backfill)
     superseded_by: null
-    evidence: []
-    notes: DEFERRED; not active backlog without a new admission decision.
+    evidence: [docs/ADR/0048-return-refund-and-size-exchange.md]
+    notes: Admitted for Online VNPAY only. Release acceptance is pending the complete application, SQL Server concurrency and provider verification.
 
   - id: REQ-POS-001
     area: POS
@@ -378,14 +376,14 @@ requirements:
     area: Notification
     requirement: Add recipient/channel/preference/template/delivery/deduplication notification delivery without suppressing mandatory security or transaction notices.
     source: AGENTS.md; BR-NOT-101 through BR-NOT-103
-    status: planned
-    scope_disposition: future_scope
+    status: in_progress
+    scope_disposition: wave_5_transactional_in_app
     graduation_blocker: false
-    activation: explicit_new_admission_required
+    activation: project_owner_2026_12_13
     introduced: unknown (backfill)
     superseded_by: null
     evidence: []
-    notes: DEFERRED capability; not active backlog without admission.
+    notes: Wave 5 admits mandatory order, payment, fulfillment and return messages in-app only. No marketing or external channels.
 
   - id: REQ-MERCH-001
     area: Storefront Merchandising

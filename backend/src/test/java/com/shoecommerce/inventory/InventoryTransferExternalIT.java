@@ -29,6 +29,9 @@ import com.shoecommerce.identity.AccountUserDetailsService;
 import com.shoecommerce.identity.IdentityAdministrationService;
 import com.shoecommerce.identity.RoleCode;
 import com.shoecommerce.identity.SessionPrincipal;
+import com.shoecommerce.fulfillment.PickupFulfillment;
+import com.shoecommerce.order.CustomerOrderService;
+import com.shoecommerce.pricing.CartQuoteService;
 import com.shoecommerce.platform.api.BusinessConflictException;
 import com.shoecommerce.platform.api.InvalidRequestException;
 import com.shoecommerce.platform.api.ResourceNotFoundException;
@@ -48,6 +51,8 @@ class InventoryTransferExternalIT {
     @Autowired InventoryAdjustmentService adjustments;
     @Autowired InventoryReservationService reservations;
     @Autowired InventoryTransferService transfers;
+    @Autowired CartQuoteService cartPricing;
+    @Autowired CustomerOrderService orders;
 
     @Test
     void provesLifecycleIdempotencyProvenanceAndAllOrNothingReceipt() {
@@ -81,7 +86,7 @@ class InventoryTransferExternalIT {
         assertThat(dispatched.status()).isEqualTo("DISPATCHED");
         assertThat(balance(fixture.firstVariant(), fixture.source())).isEqualTo(new Balance(4, 2, 2));
         assertThat(balance(fixture.secondVariant(), fixture.source())).isEqualTo(new Balance(5, 0, 5));
-        assertThat(balance(fixture.firstVariant(), fixture.destination())).isEqualTo(new Balance(0, 0, 0));
+        assertThat(balanceOrZero(fixture.firstVariant(), fixture.destination())).isEqualTo(new Balance(0, 0, 0));
         assertThat(movements("TRANSFER_OUT", draft.transferId())).isEqualTo(2);
         assertThat(transfers.dispatch(fixture.operations(), draft.transferId(), "dispatch-transfer").replayed()).isTrue();
         assertThat(movements("TRANSFER_OUT", draft.transferId())).isEqualTo(2);
@@ -100,6 +105,51 @@ class InventoryTransferExternalIT {
                 .isInstanceOf(BusinessConflictException.class);
         assertThat(balance(fixture.firstVariant(), fixture.destination())).isEqualTo(new Balance(3, 0, 3));
         assertIntegrity(draft.transferId());
+    }
+
+    @Test
+    void listsOnlyTransfersWithBothLocationAssignmentsAndRetainsEveryLine() {
+        Fixture fixture = fixture(5, 0, 0);
+        var draft = transfers.create(fixture.operations(), command(fixture, 3, 2), "listed-transfer");
+        transfers.dispatch(fixture.operations(), draft.transferId(), "listed-dispatch");
+        var received = transfers.receive(fixture.operations(), draft.transferId(), "listed-receive");
+
+        assertThat(transfers.list(fixture.secondOperations())).singleElement().satisfies(transfer -> {
+            assertThat(transfer.transferId()).isEqualTo(received.transferId());
+            assertThat(transfer.status()).isEqualTo("RECEIVED");
+            assertThat(transfer.sourceLocationId()).isEqualTo(fixture.source());
+            assertThat(transfer.destinationLocationId()).isEqualTo(fixture.destination());
+            assertThat(transfer.createdAt()).isNotNull();
+            assertThat(transfer.dispatchedAt()).isNotNull();
+            assertThat(transfer.receivedAt()).isNotNull();
+            assertThat(transfer.items()).containsExactlyElementsOf(received.items());
+        });
+        scopes.setAssignment(fixture.admin(), fixture.secondOperations().publicId(),
+                fixture.branch(), fixture.destination(), false);
+        var sourceOnly = principal(fixture.secondOperations().getUsername());
+        assertThat(transfers.list(sourceOnly)).isEmpty();
+    }
+
+    @Test
+    void aDispatchedTransferRemainsVisibleAfterOneHundredNewerReceipts() {
+        Fixture fixture = fixture(5, 0, 0);
+        var draft = transfers.create(fixture.operations(), command(fixture, 1, 1), "pending-receipt");
+        transfers.dispatch(fixture.operations(), draft.transferId(), "pending-dispatch");
+        UUID actor = fixture.operations().publicId();
+        Timestamp later = Timestamp.from(draft.createdAt().plusSeconds(60));
+        jdbc.update("""
+                INSERT INTO inventory_transfer(public_id,source_location_public_id,destination_location_public_id,
+                    status,created_by_account_public_id,dispatched_by_account_public_id,received_by_account_public_id,
+                    created_at,dispatched_at,received_at)
+                SELECT NEWID(),?,?,'RECEIVED',?,?,?,?,?,?
+                FROM (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) ones(n)
+                CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) tens(n)
+                """, fixture.source(), fixture.destination(), actor, actor, actor, later, later, later);
+
+        var listed = transfers.list(fixture.operations());
+        assertThat(listed).hasSize(100);
+        assertThat(listed.getFirst().transferId()).isEqualTo(draft.transferId());
+        assertThat(listed.getFirst().status()).isEqualTo("DISPATCHED");
     }
 
     @Test
@@ -165,27 +215,28 @@ class InventoryTransferExternalIT {
 
     @Test
     void multiLineReceiveFailureRollsBackEveryLine() {
-        Fixture fixture = fixture(5, 0, 0);
+        Fixture fixture = fixture(5, 1, 0);
         var draft = transfers.create(fixture.operations(), command(fixture, 1, 2), "receive-rollback-create");
         transfers.dispatch(fixture.operations(), draft.transferId(), "receive-rollback-dispatch");
-        jdbc.update("""
+        int affected = jdbc.update("""
                 UPDATE inventory_balance SET on_hand=?
                 WHERE variant_id=(SELECT id FROM catalog_product_variant WHERE public_id=?)
                   AND location_id=(SELECT id FROM org_location WHERE public_id=?)
                 """, Long.MAX_VALUE, fixture.secondVariant(), fixture.destination());
+        assertThat(affected).isOne();
         try {
             assertThatThrownBy(() -> transfers.receive(fixture.operations(), draft.transferId(),
                     "receive-rollback-command"))
                     .isInstanceOf(InvalidRequestException.class).extracting("code")
                     .isEqualTo("INVENTORY_QUANTITY_OVERFLOW");
-            assertThat(balance(fixture.firstVariant(), fixture.destination())).isEqualTo(new Balance(0, 0, 0));
+            assertThat(balance(fixture.firstVariant(), fixture.destination())).isEqualTo(new Balance(1, 0, 1));
             assertThat(balance(fixture.secondVariant(), fixture.destination()))
                     .isEqualTo(new Balance(Long.MAX_VALUE, 0, Long.MAX_VALUE));
             assertThat(movements("TRANSFER_IN", draft.transferId())).isZero();
             assertThat(transferStatus(draft.transferId())).isEqualTo("DISPATCHED");
         } finally {
             jdbc.update("""
-                    UPDATE inventory_balance SET on_hand=0
+                    UPDATE inventory_balance SET on_hand=1
                     WHERE variant_id=(SELECT id FROM catalog_product_variant WHERE public_id=?)
                       AND location_id=(SELECT id FROM org_location WHERE public_id=?)
                     """, fixture.secondVariant(), fixture.destination());
@@ -214,6 +265,27 @@ class InventoryTransferExternalIT {
         assertThat(balance(shared.firstVariant(), shared.source())).isEqualTo(new Balance(2, 0, 2));
         assertThat(movements("TRANSFER_OUT", first.transferId()) + movements("TRANSFER_OUT", second.transferId())).isOne();
         assertInvariant(shared.firstVariant(), shared.source());
+    }
+
+    @Test
+    void multiSkuDispatchAndCartCheckoutPreserveAllBalances() throws Exception {
+        Fixture fixture = fixture(3, 0, 0);
+        var demand = List.of(new CartQuoteService.LineRequest(fixture.secondVariant(), 1),
+                new CartQuoteService.LineRequest(fixture.firstVariant(), 1));
+        var quote = cartPricing.quote(fixture.customer(), demand);
+        var pickup = new CustomerOrderService.FulfillmentRequest(PickupFulfillment.Type.PICKUP, fixture.source(), null);
+        var transfer = transfers.create(fixture.operations(), command(fixture, 2, 2), "cart-race-create");
+
+        RaceResult result = race(
+                () -> transfers.dispatch(fixture.operations(), transfer.transferId(), "cart-race-dispatch"),
+                () -> orders.checkoutCart(fixture.customer(), quote.id(), demand, pickup, "cart-race-checkout"));
+
+        assertThat(result.successes()).isEqualTo(2);
+        for (UUID variant : List.of(fixture.firstVariant(), fixture.secondVariant())) {
+            assertThat(balance(variant, fixture.source())).isEqualTo(new Balance(1, 1, 0));
+            assertThat(balanceOrZero(variant, fixture.destination())).isEqualTo(new Balance(0, 0, 0));
+        }
+        assertThat(movements("TRANSFER_OUT", transfer.transferId())).isEqualTo(2);
     }
 
     @Test

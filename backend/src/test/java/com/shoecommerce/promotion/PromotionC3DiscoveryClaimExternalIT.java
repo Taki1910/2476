@@ -86,6 +86,23 @@ class PromotionC3DiscoveryClaimExternalIT {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM promotion WHERE family_public_id=? AND status='PUBLISHED'",Integer.class,r1.familyId())).isOne();
     }
 
+    @Test void savedOfferUsesOneRevisionIncludingNullableFields() {
+        SessionPrincipal customer = account("CUSTOMER", false), manager = account("OPERATIONS", true);
+        var initial = offer("CLAIMABLE", true, null, -60, 3600);
+        vouchers.claim(customer, initial.family);
+        var replacement = promotions.create(manager, new PromotionService.Draft(initial.family, 2, "Percent offer",
+                "ORDER_AUTOMATIC", "ORDER_PERCENT", BigDecimal.TEN, null, null, null, null, null, 10,
+                Instant.now().minusSeconds(60), null, Set.of(), "Summary", "Terms", "CLAIMABLE", null, true));
+        promotions.publish(manager, replacement.id(), initial.revision);
+
+        assertThat(vouchers.saved(customer, 0, 20).items()).singleElement().satisfies(saved -> {
+            assertThat(saved.offer()).isEqualTo(vouchers.detail(initial.family));
+            assertThat(saved.offer().fixedAmount()).isNull();
+            assertThat(saved.offer().validTo()).isNull();
+            assertThat(saved.offerAvailability()).isEqualTo("AVAILABLE");
+        });
+    }
+
     private VoucherService.ClaimView raceClaim(SessionPrincipal actor,UUID family,CountDownLatch ready,CountDownLatch start)throws Exception{ready.countDown();start.await();return vouchers.claim(actor,family);}
     private Offer offer(String mode,boolean visible,String code,long starts,long ends){UUID family=UUID.randomUUID(),revision=UUID.randomUUID();Instant now=Instant.now();jdbc.update("INSERT INTO promotion_family(public_id,acquisition_mode,normalized_code,is_publicly_discoverable,created_at) VALUES(?,?,?,?,?)",family,mode,code,visible,Timestamp.from(now));jdbc.update("INSERT INTO promotion(family_public_id,public_id,revision_number,name,status,layer,effect_type,fixed_amount,priority,valid_from,valid_to,created_by_account_public_id,created_at,published_at,customer_summary,customer_terms) VALUES(?,?,1,?,'PUBLISHED','ORDER_AUTOMATIC','ORDER_FIXED',100,10,?,?,?,?,?,?,?)",family,revision,"Offer "+family,Timestamp.from(now.plusSeconds(starts)),Timestamp.from(now.plusSeconds(ends)),accountId(),Timestamp.from(now),Timestamp.from(now),mode.equals("AUTOMATIC")?null:"Summary",mode.equals("AUTOMATIC")?null:"Terms");return new Offer(family,revision);}
     private PromotionService.Draft draft(UUID family,int revision){return new PromotionService.Draft(family,revision,"Race","ORDER_AUTOMATIC","ORDER_FIXED",null,100L,null,null,null,null,10,Instant.now().minusSeconds(60),null,Set.of(),"Summary","Terms","CLAIMABLE",null,true);}

@@ -154,11 +154,23 @@ public class PickupFulfillment {
         deliveryIdempotencyKey = key;
     }
 
+    @Column(name = "refusal_key", length = 128) private String refusalKey;
+    @Column(name = "expired_unpaid", nullable = false) private boolean expiredUnpaid;
+
+    void refuse(UUID actorId, String key, Instant now) {
+        if (status != Status.OUT_FOR_DELIVERY) throw new IllegalStateException("Delivery is not in transit");
+        refusalKey = key;
+        status = Status.CANCELLED;
+        cancelledAt = now;
+        cancelledByAccountPublicId = actorId;
+    }
+
     void cancel(UUID actorId, Instant now) {
         if (status == Status.HANDED_OVER || status == Status.OUT_FOR_DELIVERY || status == Status.DELIVERED) {
             throw new IllegalStateException("Physical fulfillment has already started or completed");
         }
         if (status == Status.CANCELLED) return;
+        expiredUnpaid = actorId == null;
         status = Status.CANCELLED;
         cancelledAt = now;
         cancelledByAccountPublicId = actorId;
@@ -173,7 +185,7 @@ public class PickupFulfillment {
     boolean sameHandover(UUID actorId, String key) { return handedOver() && actorId.equals(handedOverByAccountPublicId) && key.equals(handoverIdempotencyKey); }
     boolean sameDispatch(UUID actorId, String key) { return dispatched() && actorId.equals(dispatchedByAccountPublicId) && key.equals(dispatchIdempotencyKey); }
     boolean sameDelivery(UUID actorId, String key) { return delivered() && actorId.equals(deliveredByAccountPublicId) && key.equals(deliveryIdempotencyKey); }
-    UUID publicId() { return publicId; }
+    public UUID publicId() { return publicId; }
     CustomerOrder order() { return order; }
     Branch branch() { return branch; }
     Location location() { return location; }

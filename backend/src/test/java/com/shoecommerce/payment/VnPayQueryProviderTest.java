@@ -105,6 +105,38 @@ class VnPayQueryProviderTest {
                 .hasMessage("VNPAY QueryDr response could not be verified");
     }
 
+    @Test
+    void acceptsSignedNonSuccessResponseWithoutAmountOrStatusAndRejectsZeroTxNoOnConfirmedPaid() throws Exception {
+        PaymentQueryProvider.Request withoutKnownTransaction = new PaymentQueryProvider.Request(
+                "REQ125", "PAY123", null, request.originalTransactionAt(), request.amountVnd(), request.requestedAt());
+        Map<String, String> notFound = response("91", "");
+        notFound.put("vnp_Amount", "");
+        notFound.put("vnp_PayDate", "");
+        notFound.put("vnp_TransactionNo", "");
+        notFound.put("vnp_TransactionType", "");
+        notFound.put("vnp_SecureHash", crypto.hmac(VnPayQueryProvider.responseChecksum(notFound)));
+        PaymentQueryProvider.Result unresolved = provider.verifiedResult(
+                json.writeValueAsString(notFound), withoutKnownTransaction);
+        assertThat(unresolved.outcome()).isEqualTo(PaymentQueryProvider.Outcome.UNRESOLVED);
+        assertThat(unresolved.providerTransactionNo()).isNull();
+
+        for (String missingId : new String[] {"", "0", "000"}) {
+            Map<String, String> failed = response("00", "02");
+            failed.put("vnp_TransactionNo", missingId);
+            failed.put("vnp_SecureHash", crypto.hmac(VnPayQueryProvider.responseChecksum(failed)));
+            var result = provider.verifiedResult(json.writeValueAsString(failed), withoutKnownTransaction);
+            assertThat(result.outcome()).isEqualTo(PaymentQueryProvider.Outcome.CONFIRMED_FAILED);
+            assertThat(result.providerTransactionNo()).isNull();
+        }
+
+        Map<String, String> zeroTx = response("00", "00");
+        zeroTx.put("vnp_TransactionNo", "0");
+        zeroTx.put("vnp_SecureHash", crypto.hmac(VnPayQueryProvider.responseChecksum(zeroTx)));
+        assertThatThrownBy(() -> provider.verifiedResult(json.writeValueAsString(zeroTx), withoutKnownTransaction))
+                .isInstanceOf(PaymentReconciliationResultMismatchException.class)
+                .hasMessage("VNPAY QueryDr response could not be verified");
+    }
+
     private static Map<String, String> response(String responseCode, String status) {
         Map<String, String> fields = new LinkedHashMap<>();
         fields.put("vnp_ResponseId", "RESP123"); fields.put("vnp_Command", "querydr");

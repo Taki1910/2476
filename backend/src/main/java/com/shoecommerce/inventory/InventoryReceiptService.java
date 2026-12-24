@@ -8,13 +8,17 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.branch.Location;
 import com.shoecommerce.branch.LocationRepository;
 import com.shoecommerce.catalog.ProductVariant;
 import com.shoecommerce.catalog.ProductVariantRepository;
+import com.shoecommerce.fulfillment.ExchangeHoldExpiryService;
 import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.PermissionCode;
 import com.shoecommerce.identity.SessionPrincipal;
@@ -33,10 +37,15 @@ public class InventoryReceiptService {
     private final AuthorizationPolicy authorization;
     private final AuditWriter audit;
     private final Clock clock;
+    private final ExchangeHoldExpiryService exchangeExpiry;
+    private final TransactionTemplate transactions;
 
     public InventoryReceiptService(InventoryBalanceRepository balances, StockMovementRepository movements,
             ProductVariantRepository variants, LocationRepository locations, UserAccountRepository accounts,
-            AuthorizationPolicy authorization, AuditWriter audit, Clock clock) {
+            AuthorizationPolicy authorization, AuditWriter audit, Clock clock,
+            ExchangeHoldExpiryService exchangeExpiry, PlatformTransactionManager transactionManager) {
+        this.exchangeExpiry = exchangeExpiry;
+        this.transactions = new TransactionTemplate(transactionManager);
         this.balances = balances;
         this.movements = movements;
         this.variants = variants;
@@ -47,7 +56,7 @@ public class InventoryReceiptService {
         this.clock = clock;
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NEVER)
     public ReceiptResult receive(SessionPrincipal actor, UUID variantId, UUID locationId, long quantity,
             String note, String idempotencyKey) {
         authorization.requirePermission(actor, PermissionCode.INVENTORY_ADJUST);
@@ -63,47 +72,52 @@ public class InventoryReceiptService {
         String operationKey = "R:" + UUID.nameUUIDFromBytes(
                 (actor.publicId() + ":" + key).getBytes(StandardCharsets.UTF_8));
 
-        accounts.findByPublicIdForUpdate(actor.publicId())
-                .orElseThrow(() -> new IllegalStateException("Inventory receipt account not found"));
-        StockMovement replay = movements.findByOperationKey(operationKey).orElse(null);
-        if (replay != null) {
-            if (!replay.matchesReceipt(fingerprint)) {
-                throw new BusinessConflictException("IDEMPOTENCY_KEY_CONFLICT",
-                        "This idempotency key was already used for a different inventory receipt.");
+        if (movements.findByOperationKey(operationKey).isEmpty()) exchangeExpiry.expireForStock(variantId, locationId);
+        return transactions.execute(status -> {
+            accounts.findByPublicIdForUpdate(actor.publicId())
+                    .orElseThrow(() -> new IllegalStateException("Inventory receipt account not found"));
+            authorization.requirePermission(actor, PermissionCode.INVENTORY_ADJUST);
+            authorization.requireLocationAccess(actor, locationId);
+            StockMovement replay = movements.findByOperationKey(operationKey).orElse(null);
+            if (replay != null) {
+                if (!replay.matchesReceipt(fingerprint)) {
+                    throw new BusinessConflictException("IDEMPOTENCY_KEY_CONFLICT",
+                            "This idempotency key was already used for a different inventory receipt.");
+                }
+                return view(replay, false);
             }
-            return view(replay, false);
-        }
 
-        ProductVariant variant = variants.findLockedByPublicId(variantId)
-                .orElseThrow(() -> new ResourceNotFoundException("VARIANT_NOT_FOUND", "Variant not found."));
-        Location location = locations.findByPublicId(locationId).filter(Location::enabled)
-                .orElseThrow(() -> new ResourceNotFoundException("LOCATION_NOT_FOUND", "Location not found or disabled."));
-        Instant now = clock.instant();
-        InventoryBalance balance = balances.findLockedByVariantAndLocation(variant, location)
-                .orElseGet(() -> InventoryBalance.create(variant, location, 0, now));
-        long beforeOnHand = balance.onHand();
-        long reserved = balance.reserved();
-        try {
-            balance.receive(quantity, now);
-        } catch (ArithmeticException overflow) {
-            throw new InvalidRequestException("INVENTORY_QUANTITY_OVERFLOW", "Receipt quantity is too large.");
-        }
-        balances.saveAndFlush(balance);
+            ProductVariant variant = variants.findLockedByPublicId(variantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("VARIANT_NOT_FOUND", "Variant not found."));
+            Location location = locations.findByPublicId(locationId).filter(Location::enabled)
+                    .orElseThrow(() -> new ResourceNotFoundException("LOCATION_NOT_FOUND", "Location not found or disabled."));
+            Instant now = clock.instant();
+            InventoryBalance balance = balances.findLockedByVariantAndLocation(variant, location)
+                    .orElseGet(() -> InventoryBalance.create(variant, location, 0, now));
+            long beforeOnHand = balance.onHand();
+            long reserved = balance.reserved();
+            try {
+                balance.receive(quantity, now);
+            } catch (ArithmeticException overflow) {
+                throw new InvalidRequestException("INVENTORY_QUANTITY_OVERFLOW", "Receipt quantity is too large.");
+            }
+            balances.saveAndFlush(balance);
 
-        StockMovement movement = movements.saveAndFlush(StockMovement.createReceipt(operationKey, fingerprint,
-                normalizedNote, actor.publicId(), variantId, locationId, quantity, beforeOnHand, balance.onHand(),
-                reserved, now));
-        Map<String, Object> details = new HashMap<>();
-        details.put("variantId", variantId);
-        details.put("quantity", quantity);
-        details.put("beforeOnHand", beforeOnHand);
-        details.put("afterOnHand", balance.onHand());
-        details.put("reserved", reserved);
-        details.put("available", balance.available());
-        if (normalizedNote != null) details.put("note", normalizedNote);
-        audit.append(actor, "INVENTORY_RECEIVED", "STOCK_MOVEMENT", movement.publicId(), location.branchId(),
-                location.id(), details);
-        return view(movement, true);
+            StockMovement movement = movements.saveAndFlush(StockMovement.createReceipt(operationKey, fingerprint,
+                    normalizedNote, actor.publicId(), variantId, locationId, quantity, beforeOnHand, balance.onHand(),
+                    reserved, now));
+            Map<String, Object> details = new HashMap<>();
+            details.put("variantId", variantId);
+            details.put("quantity", quantity);
+            details.put("beforeOnHand", beforeOnHand);
+            details.put("afterOnHand", balance.onHand());
+            details.put("reserved", reserved);
+            details.put("available", balance.available());
+            if (normalizedNote != null) details.put("note", normalizedNote);
+            audit.append(actor, "INVENTORY_RECEIVED", "STOCK_MOVEMENT", movement.publicId(), location.branchId(),
+                    location.id(), details);
+            return view(movement, true);
+        });
     }
 
     private static ReceiptResult view(StockMovement movement, boolean created) {

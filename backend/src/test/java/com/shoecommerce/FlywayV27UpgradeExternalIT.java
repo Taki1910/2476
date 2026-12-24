@@ -29,8 +29,14 @@ class FlywayV27UpgradeExternalIT {
                     String before=json(sql);
                     assertThatThrownBy(()->sql.execute("UPDATE payment_void_allocation SET component_type='SHIPPING' WHERE id=(SELECT MIN(id) FROM payment_void_allocation)"))
                             .isInstanceOf(SQLException.class);
+                    Flyway.configure().dataSource(url,user,password).target("38").load().migrate();
+                    assertThat(json(sql)).isEqualTo(before);
                     Flyway.configure().dataSource(url,user,password).load().migrate();
                     assertThat(json(sql)).isEqualTo(before);
+                    assertThat(scalar(sql,"SELECT COUNT(*) FROM flyway_schema_history WHERE version='39' AND success=1")).isOne();
+                    assertThat(scalar(sql,"SELECT COUNT(*) FROM payment_void_attempt WHERE provider_outcome IS NULL")).isEqualTo(5);
+                    assertThatThrownBy(() -> sql.execute("UPDATE payment_void_attempt SET provider_outcome='INVALID'"))
+                            .isInstanceOf(SQLException.class);
                     assertThat(scalar(sql,"SELECT COUNT(*) FROM payment_void_attempt WHERE calculation_version='LEGACY_V1'")).isEqualTo(5);
                     assertThat(scalar(sql,"SELECT COUNT(*) FROM flyway_schema_history WHERE version='27' AND success=1")).isOne();
                     // Shipping has its own Order FK. Multiple distinct components in one attempt remain legal.

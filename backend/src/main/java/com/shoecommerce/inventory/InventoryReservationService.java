@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -82,18 +83,39 @@ public class InventoryReservationService {
     @Transactional
     public List<Adoption> reserveCartForCheckout(SessionPrincipal actor, List<Demand> demands, Instant now,
             UUID preferredLocationId) {
+        return reserveCart(actor, demands, now, preferredLocationId, Hold.PREPAID);
+    }
+
+    @Transactional
+    public List<Adoption> reserveForPayAtPickup(SessionPrincipal actor, List<Demand> demands, Instant now,
+            UUID pickupLocationId) {
+        return reserveCart(actor, demands, now, pickupLocationId, Hold.PICKUP);
+    }
+
+    @Transactional
+    public List<Adoption> reserveForCod(SessionPrincipal actor, List<Demand> demands, Instant now, UUID originId) {
+        return reserveCart(actor, demands, now, Objects.requireNonNull(originId), Hold.COD);
+    }
+
+    private enum Hold { PREPAID, PICKUP, COD }
+
+    private List<Adoption> reserveCart(SessionPrincipal actor, List<Demand> demands, Instant now,
+            UUID preferredLocationId, Hold hold) {
         authorization.requirePermission(actor, PermissionCode.CHECKOUT_RESERVE);
         Objects.requireNonNull(now, "Checkout time is required");
         List<CheckoutStock> selected = cartStock(demands, true, preferredLocationId);
-        Instant expiresAt = now.plus(checkoutReservationTtl);
         List<Adoption> result = new ArrayList<>();
         for (CheckoutStock stock : selected) {
             ProductVariant variant = stock.demand().variant();
             long quantity = stock.demand().quantity();
             Location location = stock.location();
             stock.balance().reserve(quantity, now);
-            InventoryReservation reservation = InventoryReservation.createCheckout(actor.publicId(), variant,
-                    location, quantity, now, expiresAt);
+            InventoryReservation reservation = switch (hold) {
+                case PICKUP -> InventoryReservation.createPayAtPickup(actor.publicId(), variant, location, quantity, now);
+                case COD -> InventoryReservation.create(actor.publicId(), variant, location, quantity, now);
+                case PREPAID -> InventoryReservation.createCheckout(actor.publicId(), variant, location, quantity, now,
+                        now.plus(checkoutReservationTtl));
+            };
             reservation.adopt(now);
             reservations.save(reservation);
             audit.append(actor, "INVENTORY_RESERVED", "INVENTORY_RESERVATION", reservation.publicId(),
@@ -111,7 +133,7 @@ public class InventoryReservationService {
 
     @Transactional(readOnly = true)
     public List<CheckoutLocation> checkoutLocations(List<Demand> demands) {
-        List<CheckoutStock> candidates = candidates(demands, false);
+        List<CheckoutStock> candidates = candidates(demands, false, null);
         Set<Long> common = commonLocationIds(demands, candidates);
         return candidates.stream().map(CheckoutStock::location)
                 .filter(location -> common.contains(location.id())).distinct()
@@ -126,7 +148,7 @@ public class InventoryReservationService {
     }
 
     private List<CheckoutStock> cartStock(List<Demand> demands, boolean lock, UUID preferredLocationId) {
-        List<CheckoutStock> candidates = candidates(demands, lock);
+        List<CheckoutStock> candidates = candidates(demands, lock, preferredLocationId);
         Set<Long> common = commonLocationIds(demands, candidates);
         long locationId;
         if (preferredLocationId == null) {
@@ -143,7 +165,7 @@ public class InventoryReservationService {
                         && candidate.location().id() == locationId).findFirst().orElseThrow()).toList();
     }
 
-    private List<CheckoutStock> candidates(List<Demand> demands, boolean lock) {
+    private List<CheckoutStock> candidates(List<Demand> demands, boolean lock, UUID preferredLocationId) {
         if (demands == null || demands.isEmpty()) throw new IllegalArgumentException("Cart must contain a variant");
         Set<UUID> variantsSeen = new HashSet<>();
         for (Demand demand : demands) {
@@ -154,14 +176,41 @@ public class InventoryReservationService {
             }
         }
 
+        List<Demand> sortedDemands = demands.stream().sorted(Comparator.comparing(d -> d.variant().id())).toList();
+        Map<Long, Demand> demandByVariantId = new LinkedHashMap<>();
+        List<Long> variantIds = new ArrayList<>(sortedDemands.size());
+        for (Demand demand : sortedDemands) {
+            demandByVariantId.put(demand.variant().id(), demand);
+            variantIds.add(demand.variant().id());
+        }
+
         List<CheckoutStock> candidates = new ArrayList<>();
-        // Acquire every existing candidate balance before checking or mutating any line.
-        for (Demand demand : demands.stream().sorted(Comparator.comparing(d -> d.variant().id())).toList()) {
-            for (Location location : balances.findCheckoutLocations(demand.variant()).stream()
-                    .sorted(Comparator.comparing(Location::id)).toList()) {
-                var balance = lock ? balances.findLockedByVariantAndLocation(demand.variant(), location)
-                        : balances.findByVariantAndLocation(demand.variant(), location);
-                balance.ifPresent(value -> candidates.add(new CheckoutStock(demand, location, value)));
+        if (!lock) {
+            for (InventoryBalance balance : balances.findCheckoutCandidates(variantIds)) {
+                Location location = balance.location();
+                if (preferredLocationId == null || preferredLocationId.equals(location.publicId())) {
+                    candidates.add(new CheckoutStock(demandByVariantId.get(balance.variant().id()), location, balance));
+                }
+            }
+            return candidates;
+        }
+
+        if (preferredLocationId != null) {
+            Location preferred = locations.findEnabledByPublicId(preferredLocationId).orElse(null);
+            if (preferred == null) return List.of();
+            for (Demand demand : sortedDemands) {
+                balances.findLockedByVariantAndLocation(demand.variant(), preferred)
+                        .ifPresent(value -> candidates.add(new CheckoutStock(demand, preferred, value)));
+            }
+            return candidates;
+        }
+
+        // Discover locations without loading unlocked balances into the persistence context.
+        // The first balance read must acquire its lock in (variant.id, location.id) order.
+        for (Demand demand : sortedDemands) {
+            for (Location location : balances.findCheckoutLocations(demand.variant())) {
+                balances.findLockedByVariantAndLocation(demand.variant(), location)
+                        .ifPresent(value -> candidates.add(new CheckoutStock(demand, location, value)));
             }
         }
         return candidates;
@@ -216,7 +265,8 @@ public class InventoryReservationService {
     @Transactional
     public ReservationView releaseOwn(SessionPrincipal actor, UUID reservationId) {
         authorization.requirePermission(actor, PermissionCode.CHECKOUT_RESERVE);
-        InventoryReservation reservation = reservations.findLockedByPublicId(reservationId).orElseThrow(() -> new IllegalArgumentException("Reservation not found"));
+        InventoryReservation reservation = reservations.findLockedByPublicId(reservationId).filter(InventoryReservation::checkout)
+                .orElseThrow(() -> new IllegalArgumentException("Reservation not found"));
         ownership.requireOwnership(actor, reservation.ownerAccountPublicId());
         if (reservation.adopted()) throw new BusinessConflictException("Adopted reservation cannot be released independently");
         if (reservation.active()) {
@@ -231,7 +281,8 @@ public class InventoryReservationService {
     @Transactional
     public Adoption adoptForOrder(SessionPrincipal actor, UUID reservationId) {
         authorization.requirePermission(actor, PermissionCode.ORDER_PLACE);
-        InventoryReservation reservation = reservations.findLockedByPublicId(reservationId).orElseThrow(() -> new IllegalArgumentException("Reservation not found"));
+        InventoryReservation reservation = reservations.findLockedByPublicId(reservationId).filter(InventoryReservation::checkout)
+                .orElseThrow(() -> new IllegalArgumentException("Reservation not found"));
         ownership.requireOwnership(actor, reservation.ownerAccountPublicId());
         if (!reservation.active()) throw new BusinessConflictException("Reservation is not adoptable");
         reservation.adopt(clock.instant());
@@ -248,11 +299,25 @@ public class InventoryReservationService {
         authorization.requirePermission(actor, PermissionCode.ORDER_PLACE);
         List<InventoryReservation> holds = lockReservations(reservationIds);
         for (InventoryReservation hold : holds) ownership.requireOwnership(actor, hold.ownerAccountPublicId());
+        releaseAdopted(holds, clock.instant());
+    }
+
+    @Transactional
+    public void releaseRefusedCod(SessionPrincipal actor, List<UUID> reservationIds, UUID locationId, Instant now) {
+        authorization.requirePermission(actor, PermissionCode.FULFILL_ORDER);
+        authorization.requireLocationAccess(actor, locationId);
+        var holds = lockReservations(reservationIds);
+        if (!holds.getFirst().location().publicId().equals(locationId) || holds.getFirst().expiresAt() != null) {
+            throw new BusinessConflictException("Reservation is not a COD hold at this location");
+        }
+        releaseAdopted(holds, now);
+    }
+
+    private void releaseAdopted(List<InventoryReservation> holds, Instant now) {
         if (holds.stream().anyMatch(hold -> !hold.adopted())) {
             throw new BusinessConflictException("Reservation is not adopted by a pending order");
         }
         Map<UUID, InventoryBalance> locked = lockBalances(holds);
-        Instant now = clock.instant();
         for (InventoryReservation hold : holds) {
             locked.get(hold.publicId()).release(hold.quantity(), now);
             hold.releaseAdopted(now);
@@ -331,6 +396,17 @@ public class InventoryReservationService {
     }
 
     @Transactional(readOnly = true)
+    public void requireAdoptedForFulfillment(List<UUID> reservationIds, UUID locationId, Instant now) {
+        var holds = lockReservations(reservationIds);
+        if (!holds.getFirst().location().publicId().equals(locationId) || holds.stream().anyMatch(h -> !h.adopted())) {
+            throw new BusinessConflictException("Order reservation is not held at its fulfillment location");
+        }
+        if (holds.getFirst().dueForExpiry(now)) {
+            throw new BusinessConflictException("RESERVATION_EXPIRED", "Order reservation has expired.");
+        }
+    }
+
+    @Transactional(readOnly = true)
     public void requireConsumedForFulfillment(UUID reservationId, UUID locationId) {
         requireConsumedForFulfillment(List.of(reservationId), locationId);
     }
@@ -395,6 +471,7 @@ public class InventoryReservationService {
         }
         List<InventoryReservation> holds = reservationIds.stream().sorted(Comparator.comparing(UUID::toString))
                 .map(id -> reservations.findLockedByPublicId(id)
+                        .filter(InventoryReservation::checkout)
                         .orElseThrow(() -> new IllegalArgumentException("Reservation not found"))).toList();
         InventoryReservation first = holds.getFirst();
         Set<UUID> variantsSeen = new HashSet<>();
@@ -439,7 +516,20 @@ public class InventoryReservationService {
         return reservation(reservationId).expiresAt();
     }
 
-    private InventoryReservation reservation(UUID id) { return reservations.findByPublicId(id).orElseThrow(() -> new IllegalArgumentException("Reservation not found")); }
+    @Transactional(readOnly = true)
+    public Map<UUID, Instant> expiriesForOrders(Collection<UUID> reservationIds) {
+        if (reservationIds == null || reservationIds.isEmpty()) return Map.of();
+        Map<UUID, Instant> result = new LinkedHashMap<>();
+        for (InventoryReservation reservation : reservations.findByPublicIdIn(reservationIds)) {
+            if (reservation.checkout() && reservation.expiresAt() != null) result.put(reservation.publicId(), reservation.expiresAt());
+        }
+        return Map.copyOf(result);
+    }
+
+    private InventoryReservation reservation(UUID id) {
+        return reservations.findByPublicId(id).filter(InventoryReservation::checkout)
+                .orElseThrow(() -> new IllegalArgumentException("Reservation not found"));
+    }
     private static ReservationView view(InventoryReservation reservation) { return new ReservationView(reservation.publicId(), reservation.ownerAccountPublicId(), reservation.variant().publicId(), reservation.location().publicId(), reservation.quantity(), reservation.status(), reservation.createdAt(), reservation.adoptedAt(), reservation.releasedAt(), reservation.consumedAt(), reservation.expiresAt(), reservation.expiredAt(), reservation.committedAt(), reservation.cancelledRestoredAt()); }
     public record ReservationView(UUID id, UUID ownerAccountId, UUID variantId, UUID locationId, long quantity, String status, Instant createdAt, Instant adoptedAt, Instant releasedAt, Instant consumedAt, Instant expiresAt, Instant expiredAt, Instant committedAt, Instant cancelledRestoredAt) { }
     public record Adoption(UUID reservationId, UUID ownerAccountId, UUID variantId, UUID locationId, UUID branchId, long quantity) { }
