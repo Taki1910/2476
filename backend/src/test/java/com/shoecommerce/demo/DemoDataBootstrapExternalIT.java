@@ -23,15 +23,38 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named = "SPRING_DATASOURCE_URL", matches = ".+")
 @Transactional
 class DemoDataBootstrapExternalIT {
-    private static final String COURT_VI = "Court Classic thuộc danh mục Court và bộ sưu tập Court Originals. Hồ sơ kích cỡ hiện được ghi nhận là chuẩn kích cỡ, với độ rộng tiêu chuẩn.";
-    private static final String COURT_EN = "Court Classic is in the Court category and the Court Originals collection. Its current sizing profile is recorded as true to size with a regular width profile.";
-    private static final String METRO_VI = "Metro Runner thuộc danh mục Running và bộ sưu tập Metro Motion. Hồ sơ kích cỡ hiện được ghi nhận là chuẩn kích cỡ, với độ rộng được ghi nhận là rộng.";
-    private static final String METRO_EN = "Metro Runner is in the Running category and the Metro Motion collection. Its current sizing profile is recorded as true to size with a wide width profile.";
-    private static final String TRAIL_VI = "Trail Form thuộc danh mục Trail và bộ sưu tập Trail Series. Hồ sơ kích cỡ hiện được ghi nhận là chuẩn kích cỡ, với độ rộng tiêu chuẩn.";
-    private static final String TRAIL_EN = "Trail Form is in the Trail category and the Trail Series collection. Its current sizing profile is recorded as true to size with a regular width profile.";
+    private static final String COURT_VI = "Phom chuẩn · Phối đi làm, dạo phố";
+    private static final String COURT_EN = "True to size, regular width · Daily rotation";
+    private static final String METRO_VI = "Phom chuẩn, mũi rộng · Chạy bộ êm";
+    private static final String METRO_EN = "True to size, wide forefoot · Daily road runs";
+    private static final String TRAIL_VI = "Phom chuẩn · Ôm chắc đường gồ ghề";
+    private static final String TRAIL_EN = "True to size, regular width · Mixed trail grip";
 
     @Autowired JdbcTemplate jdbc;
     @Autowired PasswordEncoder passwords;
+    @Autowired com.shoecommerce.shipping.ShippingService shipping;
+    @Autowired com.shoecommerce.shipping.AddressResolver addresses;
+
+    @Test
+    void demoRatesCoverAllNewDestinationsAndPreserveLegacyRatesOnRestart() {
+        var at = Instant.parse("2026-08-31T00:00:00Z");
+        seedAt(at.toString());
+        seedAt(at.plusSeconds(86400).toString());
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM shipping_rate_rule WHERE destination_district_code LIKE 'VN%'
+                AND status='PUBLISHED'
+                """, Integer.class)).isEqualTo(34);
+        UUID origin = UUID.randomUUID(), branch = UUID.randomUUID();
+        for (var province : addresses.provinces()) {
+            String district = "VN" + province.code();
+            var ward = addresses.wards(province.code(),district).getFirst();
+            var rate = shipping.quote(origin,branch,province.code(),district,ward.code(),at);
+            boolean local = province.code().equals("01");
+            assertThat(rate.zoneCode()).isEqualTo(local ? "LOCAL_CORE" : "INTER_PROVINCE");
+            assertThat(rate.feeAmount()).isEqualTo(local ? 30000 : 45000);
+        }
+        assertThat(shipping.quote(origin,branch,"01","017","DEMO-017-01",at).feeAmount()).isEqualTo(40000);
+    }
 
     @Test
     void restartingOnAnotherDayPreservesDemoSalesAndTheirFinancialSnapshots() {
@@ -61,9 +84,23 @@ class DemoDataBootstrapExternalIT {
 
         seedAt("2026-08-31T12:00:00Z");
         assertThat(historyEvidence()).isEqualTo(initial);
+        jdbc.update("UPDATE catalog_product SET category = 'Training' WHERE name = 'Form Trainer'");
         seedAt("2026-09-01T00:00:00Z");
         assertThat(historyEvidence()).isEqualTo(initial);
         assertThat(s14Media()).isEqualTo(media);
+        assertThat(jdbc.queryForMap("SELECT category, intended_use, primary_surface FROM catalog_product WHERE name = 'Form Trainer'"))
+                .containsAllEntriesOf(Map.of("category", "Running", "intended_use", "ROAD_RUNNING", "primary_surface", "ROAD_TRACK"));
+        assertThat(jdbc.queryForList("""
+                SELECT p.name, p.primary_image, p.hero_image, f.width_profile, COUNT(r.id) AS size_count
+                FROM catalog_product p JOIN catalog_shoe_fit_profile f ON f.product_id = p.id
+                JOIN catalog_shoe_fit_size_range r ON r.profile_id = f.id
+                WHERE p.name IN ('Lite Runner', 'Form Trainer')
+                GROUP BY p.name, p.primary_image, p.hero_image, f.width_profile ORDER BY p.name
+                """)).containsExactly(
+                Map.of("name", "Form Trainer", "primary_image", "/products/form-trainer.png",
+                        "hero_image", "/products/form-trainer-details.png", "width_profile", "WIDE", "size_count", 4),
+                Map.of("name", "Lite Runner", "primary_image", "/products/lite-runner.png",
+                        "hero_image", "/products/lite-runner-details.png", "width_profile", "REGULAR", "size_count", 4));
     }
 
     @Test

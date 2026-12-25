@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError, type Account } from './api'
-import { refreshSessionRoute, routeAccessDestination } from './session'
+import { homeFor, refreshSessionRoute, routeAccessDestination } from './session'
 
 const customer: Account = { accountId: 'customer', login: 'customer', roles: [], permissions: ['ORDER_PLACE'] }
 const cashier: Account = { accountId: 'cashier', login: 'cashier', roles: [], permissions: ['POS_SELL'] }
@@ -12,6 +12,13 @@ describe('session route access', () => {
   it('keeps guest-safe and currently authorized routes in place', () => {
     expect(routeAccessDestination(route('/products/one'), undefined)).toBeUndefined()
     expect(routeAccessDestination(route('/orders', { requiresAuth: true, permission: 'ORDER_PLACE' }), customer)).toBeUndefined()
+  })
+
+  it('routes customers and unprivileged accounts to storefront home instead of operations reports', () => {
+    expect(homeFor(customer)).toBe('/')
+    expect(homeFor({ accountId: 'plain', login: 'plain', roles: [], permissions: [] })).toBe('/')
+    expect(homeFor({ accountId: 'reporter', login: 'reporter', roles: [], permissions: ['REPORT_VIEW'] })).toBe('/operations/reports')
+    expect(routeAccessDestination(route('/login', {}, 'login', {}), customer)).toBe('/')
   })
 
   it('sends a guest away from protected content with an exact return target', () => {

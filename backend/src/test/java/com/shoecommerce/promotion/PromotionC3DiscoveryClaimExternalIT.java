@@ -32,8 +32,8 @@ class PromotionC3DiscoveryClaimExternalIT {
         var first=vouchers.discover(0,1);var second=vouchers.discover(1,1);
         assertThat(first.items()).hasSize(1);assertThat(first.hasNext()).isTrue();assertThat(second.items()).hasSize(1);
         assertThat(List.of(first.items().getFirst().familyId(),second.items().getFirst().familyId())).containsExactly(secondClaimable.family,claimable.family).doesNotContain(code.family);
-        assertThatThrownBy(()->vouchers.detail(code.family)).isInstanceOf(ResourceNotFoundException.class);
-        assertThat(VoucherService.PublicOffer.class.getRecordComponents()).extracting(java.lang.reflect.RecordComponent::getName).doesNotContain("normalizedCode","revisionId","revisionNumber","id");
+        assertThat(vouchers.detail(code.family).code()).isEqualTo("PUBLIC-CODE");
+        assertThat(VoucherService.PublicOffer.class.getRecordComponents()).extracting(java.lang.reflect.RecordComponent::getName).contains("code").doesNotContain("normalizedCode","revisionId","revisionNumber","id");
         UUID privateFamily=offer("CLAIMABLE",false,null,-20,3600).family;
         UUID privateCode=offer("CODE",false,"PRIVATE10",-20,3600).family;
         assertThatThrownBy(()->vouchers.detail(privateFamily)).isInstanceOf(ResourceNotFoundException.class).hasMessage("Voucher not found or unavailable.");
@@ -42,6 +42,8 @@ class PromotionC3DiscoveryClaimExternalIT {
         assertThatThrownBy(()->vouchers.discover(0,101)).isInstanceOfSatisfying(com.shoecommerce.platform.api.InvalidRequestException.class,e->assertThat(e.code()).isEqualTo("INVALID_PAGINATION"));
         HttpResponse<String> response=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/v1/storefront/promotions?size=10")).GET().build(),HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200);assertThat(response.body()).doesNotContain("PUBLIC-CODE","PRIVATE10",privateCode.toString(),"normalizedCode","claimedRevision");
+        HttpResponse<String> publicDetail=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/v1/storefront/promotions/"+code.family)).GET().build(),HttpResponse.BodyHandlers.ofString());
+        assertThat(publicDetail.statusCode()).isEqualTo(200);assertThat(publicDetail.body()).contains("PUBLIC-CODE").doesNotContain("normalizedCode","revisionId","revisionNumber");
         HttpResponse<String> privateDetail=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/v1/storefront/promotions/"+privateCode)).GET().build(),HttpResponse.BodyHandlers.ofString());
         assertThat(privateDetail.statusCode()).isEqualTo(404);assertThat(privateDetail.body()).doesNotContain("PRIVATE10");
         HttpResponse<String> guestSaved=HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/v1/me/voucher-claims")).GET().build(),HttpResponse.BodyHandlers.ofString());
@@ -82,6 +84,23 @@ class PromotionC3DiscoveryClaimExternalIT {
         var r1=promotions.create(manager,draft(null,1));promotions.publish(manager,r1.id());var r2=promotions.create(manager,draft(r1.familyId(),2));CountDownLatch ready=new CountDownLatch(2),start=new CountDownLatch(1);
         try(var executor=Executors.newFixedThreadPool(2)){var claim=executor.submit(()->{ready.countDown();start.await();return vouchers.claim(customer,r1.familyId());});var publish=executor.submit(()->{ready.countDown();start.await();return promotions.publish(manager,r2.id(),r1.id());});assertThat(ready.await(10,TimeUnit.SECONDS)).isTrue();start.countDown();var claimed=claim.get(20,TimeUnit.SECONDS);publish.get(20,TimeUnit.SECONDS);UUID evidence=jdbc.queryForObject("SELECT claimed_revision_public_id FROM voucher_claim WHERE public_id=?",UUID.class,claimed.claimId());assertThat(evidence).isIn(r1.id(),r2.id());}
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM promotion WHERE family_public_id=? AND status='PUBLISHED'",Integer.class,r1.familyId())).isOne();
+    }
+
+    @Test void savedOfferUsesOneRevisionIncludingNullableFields() {
+        SessionPrincipal customer = account("CUSTOMER", false), manager = account("OPERATIONS", true);
+        var initial = offer("CLAIMABLE", true, null, -60, 3600);
+        vouchers.claim(customer, initial.family);
+        var replacement = promotions.create(manager, new PromotionService.Draft(initial.family, 2, "Percent offer",
+                "ORDER_AUTOMATIC", "ORDER_PERCENT", BigDecimal.TEN, null, null, null, null, null, 10,
+                Instant.now().minusSeconds(60), null, Set.of(), "Summary", "Terms", "CLAIMABLE", null, true));
+        promotions.publish(manager, replacement.id(), initial.revision);
+
+        assertThat(vouchers.saved(customer, 0, 20).items()).singleElement().satisfies(saved -> {
+            assertThat(saved.offer()).isEqualTo(vouchers.detail(initial.family));
+            assertThat(saved.offer().fixedAmount()).isNull();
+            assertThat(saved.offer().validTo()).isNull();
+            assertThat(saved.offerAvailability()).isEqualTo("AVAILABLE");
+        });
     }
 
     private VoucherService.ClaimView raceClaim(SessionPrincipal actor,UUID family,CountDownLatch ready,CountDownLatch start)throws Exception{ready.countDown();start.await();return vouchers.claim(actor,family);}

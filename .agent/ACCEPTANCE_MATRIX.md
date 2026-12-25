@@ -32,7 +32,7 @@ implementation/evidence; `Completed` rows require evidence.
 | REQ-PAY-004 | Payment and Refund | Completed | Authorized, location-scoped, idempotent manual QueryDr reconciliation for existing ambiguous VNPAY attempts; no new attempt or automatic provider retry | Provider/service unit 123/123; clean SQL acceptance 50/50 plus migration proof; frontend 327/327, typecheck/build; independent review | ADR-0045; V35; `VnPayQueryProviderTest`; `VnPayPaymentExternalIT`; `reconciliation.test.ts` |
 | REQ-FUL-001 | Fulfillment | Completed | Pickup preparation/handover | Browser + SQL evidence | ADR-0027; Phase 18 acceptance |
 | REQ-FUL-002 | Fulfillment | Completed | Delivery lifecycle/dispatch | Browser + SQL evidence | ADR-0027; Phase 18 acceptance |
-| REQ-FUL-003 | Fulfillment | Planned / Future scope | Return/exchange workflow | Not admitted | Not a graduation blocker; explicit new admission required |
+| REQ-FUL-003 | Fulfillment | In progress | Online VNPAY return, refund and size exchange | SQL Server, provider and UI acceptance pending | ADR-0048 |
 | REQ-POS-001 | POS | Completed | Limited exact-cash POS | Unit + SQL acceptance | `docs/FINAL_FREEZE.md`; POS ExternalIT |
 | REQ-POS-002 | POS | Completed | Barcode and bounded search | POS workflow/SQL tests | BR-CASH-105..107; POS tests |
 | REQ-PROMO-001 | Promotion and Voucher | Completed | Central deterministic pipeline | Architecture + SQL acceptance | ADR-0007; Promotion Engine |

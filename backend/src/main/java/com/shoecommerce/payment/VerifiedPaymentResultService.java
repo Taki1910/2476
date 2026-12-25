@@ -6,7 +6,8 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.branch.Location;
@@ -26,26 +27,37 @@ public class VerifiedPaymentResultService {
     private final AuditWriter audit;
     private final Clock clock;
     private final PromotionService promotions;
+    private final TransactionTemplate transactions;
 
     VerifiedPaymentResultService(PaymentAttemptRepository attempts, PaymentRepository payments,
             CustomerOrderRepository orders, InventoryReservationService reservations,
-            LocationRepository locations, AuditWriter audit, Clock clock,PromotionService promotions) {
+            LocationRepository locations, AuditWriter audit, Clock clock, PromotionService promotions,
+            PlatformTransactionManager transactionManager) {
+        this.transactions = new TransactionTemplate(transactionManager);
         this.attempts = attempts; this.payments = payments; this.orders = orders;
         this.reservations = reservations; this.locations = locations; this.audit = audit; this.clock = clock;
         this.promotions=promotions;
     }
 
-    @Transactional
     public Result apply(PaymentProvider.VerifiedResult result) {
         UUID attemptId = attempts.findPublicIdByMerchantReference(result.merchantReference()).orElse(null);
         if (attemptId == null) return Result.NOT_FOUND;
         UUID orderId = attempts.findOrderPublicId(attemptId).orElse(null);
         if (orderId == null) return Result.NOT_FOUND;
+        return transactions.execute(status -> apply(result, lockAttempt(orderId, attemptId)));
+    }
 
+    LockedAttempt lockAttempt(UUID orderId, UUID attemptId) {
         CustomerOrder order = orders.findLockedByPublicId(orderId).orElseThrow();
+        payments.findLockedByOrderId(orderId).orElseThrow();
+        return new LockedAttempt(order, attempts.findLockedByPublicId(attemptId).orElseThrow());
+    }
+
+    Result apply(PaymentProvider.VerifiedResult result, LockedAttempt locked) {
+        CustomerOrder order = locked.order();
         CustomerOrder.PaymentFacts facts = order.paymentFacts();
-        Payment payment = payments.findLockedByOrderId(orderId).orElseThrow();
-        PaymentAttempt attempt = attempts.findLockedByPublicId(attemptId).orElseThrow();
+        UUID orderId = facts.orderId();
+        PaymentAttempt attempt = locked.attempt();
 
         if (!"VNPAY".equals(attempt.provider())
                 || !attempt.merchantTransactionReference().equals(result.merchantReference())) {
@@ -97,16 +109,10 @@ public class VerifiedPaymentResultService {
         return Result.APPLIED;
     }
 
-    @Transactional
-    public Result applyReview(PaymentProvider.VerifiedResult result) {
-        UUID attemptId = attempts.findPublicIdByMerchantReference(result.merchantReference()).orElse(null);
-        if (attemptId == null) return Result.NOT_FOUND;
-        UUID orderId = attempts.findOrderPublicId(attemptId).orElse(null);
-        if (orderId == null) return Result.NOT_FOUND;
-        CustomerOrder order = orders.findLockedByPublicId(orderId).orElseThrow();
-        CustomerOrder.PaymentFacts facts = order.paymentFacts();
-        payments.findLockedByOrderId(orderId).orElseThrow();
-        PaymentAttempt attempt = attempts.findLockedByPublicId(attemptId).orElseThrow();
+    Result applyReview(PaymentProvider.VerifiedResult result, LockedAttempt locked) {
+        CustomerOrder.PaymentFacts facts = locked.order().paymentFacts();
+        UUID orderId = facts.orderId();
+        PaymentAttempt attempt = locked.attempt();
         if (!"VNPAY".equals(attempt.provider())
                 || !attempt.merchantTransactionReference().equals(result.merchantReference())) return Result.NOT_FOUND;
         if (!"VND".equals(attempt.currency()) || attempt.amount().longValueExact() != result.amountVnd()
@@ -131,6 +137,8 @@ public class VerifiedPaymentResultService {
                         "amount", attempt.amount(), "currency", attempt.currency(),
                         "paymentAttemptStatus", attempt.status()));
     }
+
+    record LockedAttempt(CustomerOrder order, PaymentAttempt attempt) { }
 
     public enum Result { APPLIED, ALREADY_PROCESSED, NOT_FOUND, AMOUNT_MISMATCH }
 }

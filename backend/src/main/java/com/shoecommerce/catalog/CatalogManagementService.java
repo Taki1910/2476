@@ -36,7 +36,6 @@ public class CatalogManagementService {
         this.checkoutExpiry = checkoutExpiry;
     }
 
-    @Transactional(readOnly = true)
     public List<ProductListItem> products(SessionPrincipal actor, String query) {
         authorization.requirePermission(actor, PermissionCode.CATALOG_MANAGE);
         String search = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
@@ -99,7 +98,6 @@ public class CatalogManagementService {
                 inventory == null ? null : inventory.getOrDefault(fact.id(), InventorySummary.none()))).toList();
     }
 
-    @Transactional(readOnly = true)
     public ProductDetail product(SessionPrincipal actor, UUID productId) {
         authorization.requirePermission(actor, PermissionCode.CATALOG_MANAGE);
         checkoutExpiry.expireRelevant(productId);

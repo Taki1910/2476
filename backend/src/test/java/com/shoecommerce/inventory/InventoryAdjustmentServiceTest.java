@@ -15,12 +15,15 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.branch.Location;
 import com.shoecommerce.branch.LocationRepository;
 import com.shoecommerce.catalog.ProductVariant;
 import com.shoecommerce.catalog.ProductVariantRepository;
+import com.shoecommerce.fulfillment.ExchangeHoldExpiryService;
 import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.identity.UserAccount;
@@ -77,8 +80,11 @@ class InventoryAdjustmentServiceTest {
             when(locations.findByPublicId(locationId)).thenReturn(Optional.of(location));
             when(location.enabled()).thenReturn(true);
             when(accounts.findByPublicIdForUpdate(actor.publicId())).thenReturn(Optional.of(mock(UserAccount.class)));
+            var transactions = mock(PlatformTransactionManager.class);
+            when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
             service = new InventoryAdjustmentService(balances, movements, variants, locations, accounts,
-                    mock(AuthorizationPolicy.class), mock(AuditWriter.class), Clock.fixed(now, ZoneOffset.UTC));
+                    mock(AuthorizationPolicy.class), mock(AuditWriter.class), Clock.fixed(now, ZoneOffset.UTC),
+                    mock(ExchangeHoldExpiryService.class), transactions);
         }
     }
 }

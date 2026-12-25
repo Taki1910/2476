@@ -181,6 +181,13 @@ retries, navigation and refresh retain the same payload/key. Server-confirmed
 rejections allow editing/requoting. Display metadata and added-price estimates
 are never submitted as authority. Controls are disabled while in flight and
 server codes drive line-specific stock/price/session recovery copy.
+On browsers with Web Locks, one tab per account can submit or finish checkout
+at a time. A new checkout compares the quoted demand with the current saved
+cart. A retry uses the original saved command and key. Browsers without Web
+Locks retain the saved-key and cart checks.
+Links from a saved voucher carry its family ID. The cart resolves the signed-in
+customer's active claim and waits for an explicit apply action before requesting
+a quote.
 Confirmation repeats every immutable item and explicitly states `PENDING_PAYMENT`;
 payment requires a separate action and remains resumable from My Orders/detail.
 Before checkout, quote timing uses the CartQuote

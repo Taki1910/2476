@@ -5,7 +5,10 @@ import { api, type Order, type PaymentAttempt } from '../api'
 import { errorCopy, formatDateTime, formatVnd } from '../format'
 import { commerceCount, messageLabel, t } from '../i18n'
 import CommerceItems from '../components/CommerceItems.vue'
+import DemoPickupDetails from '../components/DemoPickupDetails.vue'
+import OrderPriceBreakdown from '../components/OrderPriceBreakdown.vue'
 import { paymentDestination, recoverablePayment } from '../checkout'
+import { session } from '../session'
 
 type Screen = 'loading' | 'pending' | 'paid' | 'failed' | 'expired' | 'review' | 'invalid' | 'error'
 
@@ -20,6 +23,7 @@ const pollCount = ref(0)
 let timer: number | undefined
 let disposed = false
 let refreshGeneration = 0
+let retryGeneration = 0
 const attemptId = computed(() => typeof route.query.attemptId === 'string' ? route.query.attemptId : '')
 const statusTime = computed(() => {
   if (!attempt.value) return
@@ -31,6 +35,18 @@ const statusTime = computed(() => {
     }
   }
   return { label: t('Payment deadline'), value: attempt.value.expiresAt }
+})
+const pickupGuidance = computed(() => {
+  if (screen.value !== 'paid' || order.value?.fulfillmentType !== 'PICKUP') return ''
+  if (order.value.pickupStatus === 'READY_FOR_PICKUP') {
+    return t('Collect it at {location} and bring your order reference.', {
+      location: `${t(order.value.locationName)} (${order.value.locationCode})`,
+    })
+  }
+  if (order.value.pickupStatus === 'PICKED_UP') {
+    return t('The store recorded physical handover. Cancellation is no longer available.')
+  }
+  return t('We will start preparing your order now. Wait until the order status shows Ready for pickup before heading to the store.')
 })
 
 function resolveScreen() {
@@ -49,6 +65,8 @@ async function refresh(continuePolling = true, force = false) {
   const current = () => generation === refreshGeneration && requestedId === attemptId.value && !disposed
   if (!requestedId) {
     screen.value = 'invalid'
+    checking.value = false
+    message.value = ''
     return
   }
   checking.value = true
@@ -77,15 +95,22 @@ async function refresh(continuePolling = true, force = false) {
 }
 
 async function retryPayment() {
-  if (!order.value || order.value.status !== 'PENDING_PAYMENT' || screen.value !== 'failed' || retrying.value) return
+  if (!attempt.value || !order.value || order.value.status !== 'PENDING_PAYMENT' || screen.value !== 'failed' || retrying.value) return
+  const requestedId = attempt.value.id
+  const generation = ++retryGeneration
+  const sessionGeneration = session.generation
+  const current = () => !disposed && generation === retryGeneration
+    && requestedId === attemptId.value && sessionGeneration === session.generation
   retrying.value = true
   message.value = ''
   try {
-    const result = await recoverablePayment(order.value.id, attempt.value?.id)
-    if (!disposed) window.location.assign(paymentDestination(result))
+    const result = await recoverablePayment(order.value.id, requestedId, current)
+    if (current()) window.location.assign(paymentDestination(result))
   } catch (reason) {
-    message.value = errorCopy(reason)
-    retrying.value = false
+    if (current()) {
+      message.value = errorCopy(reason)
+      retrying.value = false
+    }
   }
 }
 
@@ -98,6 +123,8 @@ function checkAgain() {
 
 onMounted(() => refresh())
 watch(attemptId, () => {
+  retryGeneration++
+  retrying.value = false
   if (timer) window.clearTimeout(timer)
   timer = undefined
   pollCount.value = 0
@@ -138,6 +165,7 @@ onBeforeUnmount(() => {
         <template v-else-if="screen === 'paid'">
           <h1 id="payment-result-title">{{ t('Payment confirmed.') }}</h1>
           <p>{{ t('VNPAY confirmed the payment. Your order is now paid.') }}</p>
+          <p v-if="pickupGuidance">{{ pickupGuidance }}</p>
         </template>
         <template v-else-if="screen === 'failed'">
           <h1 id="payment-result-title">{{ t('Payment wasn’t completed.') }}</h1>
@@ -162,17 +190,19 @@ onBeforeUnmount(() => {
       </div>
 
       <p v-if="screen === 'review'" class="payment-guidance">
-        {{ t('Do not try to pay again. Keep the order reference below when contacting the store.') }}
+        {{ t('Do not try to pay again. Keep the order reference below when contacting the store.') }} {{ t('Support: {phone} · {email} ({hours})', { phone: '1900 636 820', email: 'support@shoecommerce.vn', hours: '08:30–21:00' }) }}
       </p>
 
       <dl v-if="attempt && order" class="payment-facts">
         <div><dt>{{ t('Order reference') }}</dt><dd>{{ order.orderReference }}</dd></div>
         <div><dt>{{ t('Total units') }}</dt><dd>{{ commerceCount(order.itemCount, order.quantity) }}</dd></div>
-        <div><dt>{{ t('Order amount') }}</dt><dd>{{ formatVnd(attempt.amount) }}</dd></div>
+        <div v-if="attempt.amount !== order.totalAmount"><dt>{{ t('Payment amount') }}</dt><dd>{{ formatVnd(attempt.amount) }}</dd></div>
         <div><dt>{{ t('Status') }}</dt><dd>{{ t(screen === 'paid' ? 'Paid' : screen === 'review' ? 'Review required' : screen === 'failed' ? 'Payment failed' : screen === 'expired' ? 'Reservation ended' : 'Pending confirmation') }}</dd></div>
         <div v-if="statusTime"><dt>{{ statusTime.label }}</dt><dd>{{ formatDateTime(statusTime.value) }}</dd></div>
       </dl>
+      <DemoPickupDetails v-if="screen === 'paid' && order?.fulfillmentType === 'PICKUP' && order.pickupStatus !== 'PICKED_UP'" :location-id="order.locationId" />
       <CommerceItems v-if="order" :items="order.items" />
+      <OrderPriceBreakdown v-if="order" :order="order" />
 
       <p v-if="message && screen !== 'error'" class="form-error" role="alert">{{ messageLabel(message) }}</p>
       <div class="payment-result-actions">
@@ -185,7 +215,7 @@ onBeforeUnmount(() => {
         <button v-if="screen === 'error'" class="primary-button" type="button" :disabled="checking" @click="checkAgain">
           {{ t(checking ? 'Checking status…' : 'Try status check again') }}
         </button>
-        <RouterLink v-if="order" class="text-button" :to="`/orders/${order.id}`">{{ t('Track order') }}</RouterLink>
+        <RouterLink v-if="order" :class="screen === 'paid' ? 'primary-button' : 'text-button'" :to="`/orders/${order.id}`">{{ t('Track order') }}</RouterLink>
         <RouterLink v-if="order" class="text-button" to="/orders">{{ t('My Orders') }}</RouterLink>
         <RouterLink class="text-button" to="/">{{ t('Continue shopping') }}</RouterLink>
       </div>

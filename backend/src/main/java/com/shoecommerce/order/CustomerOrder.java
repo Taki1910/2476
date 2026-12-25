@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import com.shoecommerce.pricing.CartQuoteService;
 import com.shoecommerce.pricing.VariantPrice;
 import java.math.BigDecimal;
 
@@ -20,6 +21,16 @@ public class CustomerOrder {
     @Column(name = "responsible_branch_public_id", nullable = false) private UUID responsibleBranchPublicId;
     @Column(name = "reservation_public_id") private UUID reservationPublicId;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 8) private Channel channel;
+    @Enumerated(EnumType.STRING) @Column(name = "online_cash_method", length = 16, updatable = false)
+    private OnlinePaymentMethod onlineCashMethod;
+
+    public boolean allowsVnPay() {
+        return channel == Channel.ONLINE && onlineCashMethod == null;
+    }
+
+    public OnlinePaymentMethod onlinePaymentMethod() {
+        return allowsVnPay() ? OnlinePaymentMethod.VNPAY : onlineCashMethod;
+    }
     @Column(nullable = false, length = 3) private String currency;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 24) private Status status;
     @Version @Column(name = "entity_version", nullable = false) private long version;
@@ -111,7 +122,7 @@ public class CustomerOrder {
             List<ItemFacts> lines, List<UUID> priceVersionIds, long merchandise,long merchandiseDiscount, long shippingFee,long shippingDiscount,
             UUID shippingRuleId, String shippingZone, UUID shippingOriginLocation, UUID shippingOriginBranch,
             String destinationProvince, String destinationDistrict, String destinationWard,
-            Instant shippingQuotedAt, Instant now) {
+            Instant shippingQuotedAt, Instant now, OnlinePaymentMethod method) {
         if (ownerId == null || branchId == null || quoteId == null || now == null || lines.isEmpty()
                 || lines.size() != priceVersionIds.size()
                 || lines.stream().map(ItemFacts::variantId).distinct().count() != lines.size()
@@ -121,6 +132,9 @@ public class CustomerOrder {
         CustomerOrder order = new CustomerOrder();
         order.publicId = UUID.randomUUID(); order.ownerAccountPublicId = ownerId;
         order.responsibleBranchPublicId = branchId; order.cartQuotePublicId = quoteId;
+        if (java.util.Objects.requireNonNull(method) != OnlinePaymentMethod.VNPAY) {
+            order.onlineCashMethod = method;
+        }
         order.checkoutIdempotencyKey = key; order.checkoutFingerprint = fingerprint;
         order.channel = Channel.ONLINE; order.currency = "VND";
         order.status = Status.PENDING_PAYMENT; order.createdAt = now;
@@ -140,10 +154,21 @@ public class CustomerOrder {
     private void setMoney(long merchandise,long shipping){
         setMoney(merchandise,0,shipping,0);
     }
-    private void setMoney(long merchandise,long merchandiseDiscount,long shipping,long shippingDiscount){
-        long payable=Math.addExact(merchandise-merchandiseDiscount,shipping-shippingDiscount);
-        if(merchandise<=0||shipping<0||payable>VariantPrice.MAX_AMOUNT) throw new IllegalArgumentException("Order total exceeds supported range");
-        merchandiseAmount=BigDecimal.valueOf(merchandise);merchandiseDiscountAmount=BigDecimal.valueOf(merchandiseDiscount); shippingFeeAmount=BigDecimal.valueOf(shipping);shippingDiscountAmount=BigDecimal.valueOf(shippingDiscount); total=BigDecimal.valueOf(payable);
+    private void setMoney(long merchandise, long merchandiseDiscount, long shipping, long shippingDiscount) {
+        if (merchandise <= 0 || merchandiseDiscount < 0 || merchandiseDiscount > merchandise
+                || shipping < 0 || shippingDiscount < 0 || shippingDiscount > shipping) {
+            throw new IllegalArgumentException("Order total exceeds supported range");
+        }
+        long payable = Math.addExact(merchandise - merchandiseDiscount, shipping - shippingDiscount);
+        long maxPayable = channel == Channel.ONLINE ? CartQuoteService.MAX_TOTAL_AMOUNT : VariantPrice.MAX_AMOUNT;
+        if (payable > maxPayable || (channel == Channel.ONLINE && payable <= 0)) {
+            throw new IllegalArgumentException("Order total exceeds supported range");
+        }
+        merchandiseAmount = BigDecimal.valueOf(merchandise);
+        merchandiseDiscountAmount = BigDecimal.valueOf(merchandiseDiscount);
+        shippingFeeAmount = BigDecimal.valueOf(shipping);
+        shippingDiscountAmount = BigDecimal.valueOf(shippingDiscount);
+        total = BigDecimal.valueOf(payable);
     }
 
     boolean cancel(Instant now) { if (status == Status.CANCELLED) return false; if (status != Status.PENDING_PAYMENT) throw new IllegalStateException("Order is not cancellable"); status = Status.CANCELLED; cancelledAt = now; return true; }
@@ -152,6 +177,12 @@ public class CustomerOrder {
     public void markPaid(Instant now) { if (status != Status.PENDING_PAYMENT) throw new IllegalStateException("Order is not pending payment"); status = Status.PAID; paidAt = now; }
     public String paymentStatus() { return status.name(); }
     boolean cancelled() { return status == Status.CANCELLED; }
+    public void refuseCod(Instant now) {
+        if (onlineCashMethod != OnlinePaymentMethod.COD || !pendingPayment()) {
+            throw new IllegalStateException("Only an unpaid COD order can be refused");
+        }
+        cancel(now);
+    }
     boolean pendingPayment() { return status == Status.PENDING_PAYMENT; }
     public UUID publicId() { return publicId; }
     UUID ownerAccountPublicId() { return ownerAccountPublicId; }

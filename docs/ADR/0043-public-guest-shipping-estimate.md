@@ -1,8 +1,8 @@
 # ADR-0043: Public Guest Shipping Estimate
 
-- Status: `PROPOSED`
+- Status: `ACCEPTED` (2026-12-01)
 - Proposed: 2026-10-04
-- Decision class: `OPEN DECISION` — public API and security boundary
+- Decision class: `CONFIRMED` — public API and security boundary
 - Related: ADR-0031 authoritative shipping quote; ADR-0040 address resolution
 
 ## Context
@@ -11,17 +11,17 @@ A guest can build a browser cart, but the current cart quote is not a safe
 guest-estimate endpoint. `POST /api/v1/storefront/cart-quotes` is authenticated,
 creates an account-owned `CartQuote`, stores promotion evidence, and is later
 consumed by checkout. Its application service requires an authenticated actor.
-The current security configuration also does not expose the complete geographic
-reference flow required by the cart.
+The previous security configuration restricted the geographic reference flow
+to authenticated users.
 
 Making that endpoint public, inventing a client-side fee table, or creating a
 synthetic account would weaken ownership and financial boundaries. Guest
 checkout remains a separate open decision; this proposal covers estimation
 only.
 
-## Proposed decision
+## Decision
 
-If admitted, add a public, non-persistent shipping-estimate use case with a
+Add a public, non-persistent shipping-estimate use case with a
 dedicated contract. It accepts normalized cart demand plus the minimum enabled
 destination codes required by the existing policy. The server reuses current
 catalog price lookup, delivery-origin resolution, address validation, and
@@ -40,22 +40,23 @@ and is never accepted as checkout evidence. After authentication, checkout must
 request the existing authoritative account-owned quote and may return different
 availability, promotion, shipping, and total results.
 
-Only the required geographic reference reads and the dedicated estimate route
-would become public. Inputs remain server-validated, bounded by existing cart
-limits, covered by the common error contract, and subject to an explicit abuse
-control decision before acceptance.
+`POST /api/v1/storefront/shipping-estimates` accepts `items` with `variantId` and
+`quantity`, plus `destinationProvinceCode`, `destinationDistrictCode`, and
+`destinationWardCode`. The `200` body contains `currency`, `calculatedAt`,
+`merchandiseAmount`, `shippingFeeAmount`, and `estimatedTotalAmount`. Prices
+exclude automatic offers and vouchers. No customer identity or full street
+address is needed. CSRF stays enabled and the response is `Cache-Control: no-store`.
 
-## Acceptance gates
+The province list, districts for one province, and wards for one district are
+public GET reads. POST is limited to 20 requests per minute per servlet peer IP
+per instance. A limit response is `429 SHIPPING_ESTIMATE_RATE_LIMITED` with
+`Retry-After` seconds. Installations behind a reverse proxy must restore peer IP
+at a trusted ingress before the rate limit can distinguish external clients.
+Application code does not consume raw client forwarding headers.
 
-Before changing code, confirm:
-
-1. whether public estimates include automatic public promotions or only
-   merchandise plus shipping;
-2. the public request-rate/abuse policy;
-3. which province, district, and ward reference reads are public;
-4. that integration tests prove no durable quote/order/inventory/voucher effect;
-5. that authenticated checkout always recalculates through the existing quote
-   authority.
+Integration coverage must prove stable failure responses, the rate limit, no
+durable quote/order/inventory/voucher effect, and fresh authenticated checkout
+pricing through its existing quote authority.
 
 ## Rejected shortcuts
 
@@ -64,9 +65,3 @@ Before changing code, confirm:
 - Persisting anonymous quotes under a shared/synthetic account.
 - Treating a guest estimate as locked price, stock, promotion, or checkout
   authority.
-
-## Consequence
-
-The current remediation batch documents the gap but does not implement it.
-This ADR must be reviewed and moved to `ACCEPTED` before the public API/security
-boundary is changed.

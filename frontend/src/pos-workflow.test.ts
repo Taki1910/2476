@@ -36,7 +36,7 @@ describe('P4A cashier workflow', () => {
 
 describe('P4 POS cash tender', () => {
   it('keeps the reviewed sale key after an unknown retryable failure', () => {
-    expect(posSource.match(/await api\.sellPos/g)).toHaveLength(1)
+    expect(posSource.match(/await operationsApi\.sellPos/g)).toHaveLength(1)
     expect(posSource).toContain("const code = reason instanceof ApiError ? reason.code : ''")
     expect(posSource).not.toMatch(/CONCURRENCY_RETRY_REQUIRED[\s\S]{0,200}saleKey\.value = ''/)
     expect(posSaleKeyAfterFailure('sale-key', 'CONCURRENCY_RETRY_REQUIRED')).toBe('sale-key')

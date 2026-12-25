@@ -22,4 +22,6 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
     List<ProductVariant> findAllLockedByPublicId(@Param("publicIds") List<UUID> publicIds);
     @Query("select variant from ProductVariant variant where variant.publicId in :publicIds order by variant.id")
     List<ProductVariant> findAllByPublicId(@Param("publicIds") List<UUID> publicIds);
+    @Query("select variant from ProductVariant variant join fetch variant.product where variant.publicId in :publicIds")
+    List<ProductVariant> findAllWithProductByPublicId(@Param("publicIds") List<UUID> publicIds);
 }

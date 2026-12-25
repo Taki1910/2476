@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   api, ApiError, type MerchandisingCandidate, type MerchandisingCandidatePage,
@@ -99,8 +101,8 @@ async function load() {
   operation.value = 'load'; error.value = ''; success.value = ''; conflict.value = false
   try {
     const [state, catalog, offers, availability] = await Promise.all([
-      api.storefrontManagement(), api.products(), loadAllPromotions(),
-      api.merchandisingAssistantAvailability().catch(() => ({ enabled: true, available: false, status: 'NOT_CONFIGURED' as const })),
+      operationsApi.storefrontManagement(), api.products(), loadAllPromotions(),
+      operationsApi.merchandisingAssistantAvailability().catch(() => ({ enabled: true, available: false, status: 'NOT_CONFIGURED' as const })),
     ])
     management.value = state
     products.value = catalog
@@ -119,7 +121,7 @@ async function load() {
 async function loadCandidates(page = 0) {
   candidateLoading.value = true; candidateError.value = ''
   try {
-    candidatePage.value = await api.storefrontCandidates({
+    candidatePage.value = await operationsApi.storefrontCandidates({
       query: candidateQuery.value.trim(), type: candidateFilter.value, page, size: 12,
     })
   } catch (reason) {
@@ -138,7 +140,7 @@ async function interpretIntent() {
   const requestId = ++intentRequestId
   assistantIntentLoading.value = true; assistantIntentError.value = ''; assistantIntentResult.value = null
   try {
-    const result = await api.interpretMerchandisingIntent(request)
+    const result = await operationsApi.interpretMerchandisingIntent(request)
     if (requestId !== intentRequestId) return
     assistantIntentResult.value = result
     const query = candidateQueryForIntent(result)
@@ -205,7 +207,7 @@ async function requestCopy() {
   const { locale, field } = copySelection()
   copyLoading.value = true; copyError.value = ''; copySuggestion.value = null
   try {
-    const suggestion = await api.rewriteMerchandisingCopy({
+    const suggestion = await operationsApi.rewriteMerchandisingCopy({
       locale, field, currentText: currentCopy(section, locale, field), instruction: copyInstruction.value,
       sectionPurpose: `${section.type}: ${section.titleVi || section.titleEn}`,
       productIds: copyEvidence(section).slice(0, 8),
@@ -289,7 +291,7 @@ async function clonePublished() {
   if (operation.value || management.value?.draft || !published) return
   operation.value = 'clone'; error.value = ''; success.value = ''; conflict.value = false
   try {
-    const draft = await api.cloneStorefrontPublished({ expectedPublishedRevisionId: published.revisionId })
+    const draft = await operationsApi.cloneStorefrontPublished({ expectedPublishedRevisionId: published.revisionId })
     management.value = { draft, published }
     sections.value = fromRevision(draft)
     savedFingerprint.value = draftFingerprint(sections.value)
@@ -311,7 +313,7 @@ async function save() {
   if (validation) { error.value = t(validation.key, validation.position ? { position: validation.position } : {}); success.value = ''; return }
   operation.value = 'save'; error.value = ''; success.value = ''; conflict.value = false
   try {
-    const draft = await api.saveStorefrontDraft({
+    const draft = await operationsApi.saveStorefrontDraft({
       expectedDraftRevisionId: management.value?.draft?.revisionId ?? null,
       expectedEntityVersion: management.value?.draft?.entityVersion ?? null,
       sections: sections.value.map(toSectionInput),
@@ -354,7 +356,7 @@ async function confirmAction() {
   if (!draft) { error.value = t('Save a valid draft before publishing.'); return }
   operation.value = 'publish'; error.value = ''; success.value = ''; conflict.value = false
   try {
-    const published = await api.publishStorefrontDraft({
+    const published = await operationsApi.publishStorefrontDraft({
       expectedDraftRevisionId: draft!.revisionId,
       expectedEntityVersion: draft!.entityVersion,
       expectedPublishedRevisionId: management.value?.published?.revisionId ?? null,
@@ -603,7 +605,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
           <fieldset v-if="activeSection.type === 'HERO_BANNER'" class="storefront-media-options">
             <legend>{{ t('Controlled media') }}</legend>
             <label v-for="([key, url], index) in MEDIA_OPTIONS" :key="key" :data-selected="activeSection.mediaKey === key">
-              <input v-model="activeSection.mediaKey" type="radio" :value="key" :disabled="!!operation"><img :src="url" alt=""><span>{{ index + 1 }} · {{ t(key) }}</span>
+              <input v-model="activeSection.mediaKey" type="radio" :value="key" :disabled="!!operation"><img :src="url" alt=""><span>{{ index + 1 }} · {{ t(key === 'THREE_WAYS_HOME' ? 'Three ways to move' : key) }}</span>
             </label>
           </fieldset>
 

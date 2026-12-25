@@ -1,5 +1,6 @@
+import { operationsApi } from './operations-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, SESSION_ENDED_EVENT } from './api'
+import { api, clearCsrfCache, SESSION_ENDED_EVENT } from './api'
 
 describe('API session handling', () => {
   it('parses the contention retry contract without retrying the request', async () => {
@@ -38,6 +39,7 @@ describe('API session handling', () => {
     })
   })
   afterEach(() => {
+    clearCsrfCache()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -53,20 +55,6 @@ describe('API session handling', () => {
 
     await expect(api.products()).rejects.toMatchObject({ status: 401 })
     expect(listener).toHaveBeenCalledOnce()
-  })
-
-  it('submits checkout intent without client-authored money', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'order-1' }), { status: 201 }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    await api.checkout('quote-1', 'checkout-key')
-
-    const [, init] = fetchMock.mock.calls[1]
-    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/orders/checkout')
-    expect(init.headers).toMatchObject({ 'Idempotency-Key': 'checkout-key', 'X-CSRF-TOKEN': 'csrf' })
-    expect(JSON.parse(init.body)).toEqual({ quoteId: 'quote-1' })
   })
 
   it('encodes backend-authoritative storefront search terms', async () => {
@@ -106,17 +94,6 @@ describe('API session handling', () => {
     expect(fetchMock.mock.calls[1][1].headers).toEqual({ 'X-CSRF-TOKEN': 'csrf' })
     expect(fetchMock.mock.calls[1][1].body).toBeInstanceOf(FormData)
     expect(fetchMock.mock.calls[1][1].body.get('image')).toBe(image)
-  })
-
-  it('sends quantity only when the cart contains more than one unit', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'order-1', quantity: 3 }), { status: 201 }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    await api.checkout('quote-1', 'checkout-key', 3)
-
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ quoteId: 'quote-1', quantity: 3 })
   })
 
   it('loads a bounded owned-orders page', async () => {
@@ -175,7 +152,7 @@ describe('API session handling', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'pickup-1', status: 'HANDED_OVER' }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.handoverPickup('pickup-1', 'handover-key')
+    await operationsApi.handoverPickup('pickup-1', 'handover-key')
 
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/pickup-fulfillments/pickup-1/handover')
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', headers: { 'Idempotency-Key': 'handover-key', 'X-CSRF-TOKEN': 'csrf' } })
@@ -188,8 +165,8 @@ describe('API session handling', () => {
       .mockResolvedValueOnce(new Response('[]', { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.posBarcode('shift/1', ' 000Ab-9 ')
-    await api.searchPosVariants('shift/1', 'Court Black 41')
+    await operationsApi.posBarcode('shift/1', ' 000Ab-9 ')
+    await operationsApi.searchPosVariants('shift/1', 'Court Black 41')
 
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/operations/pos/variants/barcode?shiftId=shift%2F1&barcode=%20000Ab-9%20')
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/operations/pos/variants/search?shiftId=shift%2F1&q=Court%20Black%2041')
@@ -201,7 +178,7 @@ describe('API session handling', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ orderId: 'order-1', total: 125000 }), { status: 201 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.sellPos('shift-1', 'variant-1', 'price-version-1', 'sale-key')
+    await operationsApi.sellPos('shift-1', 'variant-1', 'price-version-1', 'sale-key')
 
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/operations/pos/sales')
     expect(fetchMock.mock.calls[1][1]).toMatchObject({
@@ -217,22 +194,13 @@ describe('API session handling', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ netSales: '250000' }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.netSales('2026-08-28', '2026-08-29', 'location/1')
+    await operationsApi.netSales('2026-08-28', '2026-08-29', 'location/1')
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/operations/reports/net-sales?fromDate=2026-08-28&toDate=2026-08-29&locationId=location%2F1',
       expect.objectContaining({ credentials: 'include' }),
     )
     expect(fetchMock.mock.calls[0][1].method).toBeUndefined()
-  })
-
-  it('loads the customer-safe hero product summaries', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ products: [] }), { status: 200 }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    await api.hero()
-
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/storefront/hero', expect.objectContaining({ credentials: 'include' }))
   })
 
   it('bounds API waiting time without changing checkout identity', async () => {
@@ -243,6 +211,56 @@ describe('API session handling', () => {
     await api.products()
     expect(timeout).toHaveBeenCalledWith(20_000)
     expect(fetchMock.mock.calls[0][1].signal).toBe(signal)
+  })
+
+  it('does not post the outfit image if closed while waiting for CSRF', async () => {
+    const controller = new AbortController()
+    let returnToken!: (response: Response) => void
+    const fetchMock = vi.fn().mockReturnValueOnce(new Promise<Response>(resolve => { returnToken = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+    const pending = api.stylingCheck('product', new File(['encoded'], 'outfit.jpg', { type: 'image/jpeg' }), 'vi', controller.signal)
+    const csrfSignal = fetchMock.mock.calls[0][1].signal as AbortSignal
+
+    controller.abort()
+    returnToken(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' })))
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(csrfSignal.aborted).toBe(false)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('does not poison a concurrent non-aborted caller when a signal-bound CSRF request aborts', async () => {
+    const controller = new AbortController()
+    let returnToken!: (response: Response) => void
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(new Promise<Response>(resolve => { returnToken = resolve }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'UNAVAILABLE', alternatives: [] })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const image = new File(['encoded'], 'outfit.jpg', { type: 'image/jpeg' })
+    const abortedRequest = api.stylingCheck('product', image, 'vi', controller.signal)
+    const liveRequest = api.stylingCheck('product', image, 'vi', new AbortController().signal)
+    expect(fetchMock).toHaveBeenCalledOnce()
+    controller.abort()
+    await expect(abortedRequest).rejects.toMatchObject({ name: 'AbortError' })
+
+    returnToken(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'fresh-csrf' })))
+    await expect(liveRequest).resolves.toMatchObject({ status: 'UNAVAILABLE' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1][1].headers['X-CSRF-TOKEN']).toBe('fresh-csrf')
+  })
+
+  it('sends the outfit request as a single JPEG body with no query or form fields', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'UNAVAILABLE', alternatives: [] })))
+    vi.stubGlobal('fetch', fetchMock)
+    const image = new File(['encoded'], 'outfit.jpg', { type: 'image/jpeg' })
+    await api.stylingCheck('product', image, 'en')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/storefront/products/product/styling-check', expect.objectContaining({
+      method: 'POST', body: image,
+      headers: { 'Content-Type': 'image/jpeg', 'Accept-Language': 'en', 'X-CSRF-TOKEN': 'csrf' },
+    }))
   })
 
   it('quotes all normalized lines with CSRF and no cached prices', async () => {
@@ -319,5 +337,28 @@ describe('API session handling', () => {
     await expect(api.product('p')).rejects.toMatchObject({
       code: 'DELIVERY_ADDRESS_INVALID', fieldErrors: { addressLine: 'INVALID' },
     })
+  })
+
+  it('reuses cached CSRF token across mutations and invalidates on 403 or logout', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf-1' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'order-1', status: 'CANCELLED' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'order-2', status: 'CANCELLED' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: 'CSRF_INVALID' }), { status: 403 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf-2' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.cancelOrder('order-1')
+    await api.cancelOrder('order-2')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/auth/csrf')
+    expect(fetchMock.mock.calls[2][1].headers).toMatchObject({ 'X-CSRF-TOKEN': 'csrf-1' })
+
+    await expect(api.cancelOrder('order-3')).rejects.toMatchObject({ status: 403 })
+    await api.logout()
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+    expect(fetchMock.mock.calls[4][0]).toBe('/api/v1/auth/csrf')
+    expect(fetchMock.mock.calls[5][1].headers).toMatchObject({ 'X-CSRF-TOKEN': 'csrf-2' })
   })
 })

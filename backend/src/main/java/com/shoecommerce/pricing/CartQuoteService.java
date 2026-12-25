@@ -12,7 +12,9 @@ import java.util.List;
 import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import com.shoecommerce.catalog.ProductVariant;
 import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.PermissionCode;
@@ -42,38 +44,45 @@ public class CartQuoteService {
     private final ShippingService shipping;
     private final AddressResolver addresses;
     private final PromotionService promotions;
+    private final TransactionTemplate transactions;
 
     public CartQuoteService(CartQuoteRepository quotes, VariantPriceRepository prices,
             InventoryReservationService reservations, CheckoutHoldExpiryService expiry,
             AuthorizationPolicy authorization, Clock clock, ShippingService shipping, AddressResolver addresses,
-            PromotionService promotions) {
+            PromotionService promotions, PlatformTransactionManager transactionManager) {
+        this.transactions = new TransactionTemplate(transactionManager);
         this.quotes = quotes; this.prices = prices; this.reservations = reservations;
         this.expiry = expiry; this.authorization = authorization; this.clock = clock; this.shipping = shipping;
         this.addresses = addresses; this.promotions=promotions;
     }
 
-    @Transactional
     public QuoteView quote(SessionPrincipal actor, List<LineRequest> requested) {
         return quote(actor, requested, new FulfillmentQuote("PICKUP", null, null, null));
     }
 
-    @Transactional
     public QuoteView quote(SessionPrincipal actor, List<LineRequest> requested, FulfillmentQuote fulfillment) {
         return quote(actor,requested,fulfillment,PromotionService.VoucherSelection.none());
     }
 
-    @Transactional
     public QuoteView quote(SessionPrincipal actor, List<LineRequest> requested, FulfillmentQuote fulfillment,
             PromotionService.VoucherSelection voucherSelection) {
         authorization.requirePermission(actor, PermissionCode.CATALOG_BROWSE);
         List<LineRequest> demand = normalize(requested);
-        demand.forEach(line -> expiry.expireForVariant(line.variantId()));
+        expireRequestedHolds(demand);
+        return transactions.execute(status -> createQuote(actor, demand, fulfillment, voucherSelection));
+    }
+
+    public void expireRequestedHolds(List<LineRequest> demand) {
+        expiry.expireForVariants(demand.stream().map(LineRequest::variantId).toList());
+    }
+
+    private QuoteView createQuote(SessionPrincipal actor, List<LineRequest> demand, FulfillmentQuote fulfillment,
+            PromotionService.VoucherSelection voucherSelection) {
         CartQuote quote = new CartQuote();
         quote.publicId = UUID.randomUUID(); quote.ownerAccountId = actor.accountId();
         quote.quotedAt = clock.instant(); quote.expiresAt = quote.quotedAt.plus(Duration.ofMinutes(15));
         for (LineRequest request : demand) {
-            VariantPrice price = prices.findEffectivePublished(request.variantId(), quote.quotedAt)
-                    .orElseThrow(() -> new BusinessConflictException("VARIANT_NOT_SELLABLE", "This cart variant is no longer available.", request.variantId()));
+            VariantPrice price = effectivePrice(request.variantId(), quote.quotedAt);
             ProductVariant variant = price.variant();
             CartQuoteLine line = new CartQuoteLine();
             line.quote = quote; line.priceVersion = price; line.variantId = variant.publicId();
@@ -87,11 +96,11 @@ public class CartQuoteService {
         quote.fulfillmentType = fulfillment == null || fulfillment.type() == null ? "PICKUP" : fulfillment.type();
         quote.shippingFeeAmount = BigDecimal.ZERO;
         if ("DELIVERY".equals(quote.fulfillmentType)) {
-            var destination = addresses.resolveLocation(fulfillment.destinationProvinceCode(),
-                    fulfillment.destinationDistrictCode(), fulfillment.destinationWardCode());
-            var origin = reservations.deliveryOrigin(stock);
-            var shippingQuote = shipping.quote(origin.id(), origin.branchId(), destination.provinceCode(),
-                    destination.districtCode(), destination.wardCode(), quote.quotedAt);
+            var delivery = resolveDelivery(stock, fulfillment.destinationProvinceCode(),
+                    fulfillment.destinationDistrictCode(), fulfillment.destinationWardCode(), quote.quotedAt);
+            var origin = delivery.origin();
+            var destination = delivery.destination();
+            var shippingQuote = delivery.shippingQuote();
             quote.originLocationId=origin.id(); quote.originBranchId=origin.branchId();
             quote.destinationProvinceCode=destination.provinceCode(); quote.destinationDistrictCode=destination.districtCode();
             quote.destinationWardCode=destination.wardCode();
@@ -114,6 +123,42 @@ public class CartQuoteService {
         return result;
     }
 
+    @Transactional(readOnly = true)
+    public ShippingEstimate estimateShipping(List<LineRequest> requested, String province, String district, String ward) {
+        Instant at = clock.instant();
+        var stock = new java.util.ArrayList<InventoryReservationService.Demand>();
+        long merchandise = 0;
+        try {
+            for (LineRequest line : normalize(requested)) {
+                VariantPrice price = effectivePrice(line.variantId(), at);
+                merchandise = Math.addExact(merchandise, Math.multiplyExact(price.amount(), line.quantity()));
+                stock.add(new InventoryReservationService.Demand(price.variant(), line.quantity()));
+            }
+            var rate = resolveDelivery(stock, province, district, ward, at).shippingQuote();
+            long fee = rate.feeAmount();
+            long total = Math.addExact(merchandise, fee);
+            if (total > MAX_TOTAL_AMOUNT) throw amountLimit();
+            return new ShippingEstimate("VND", at, merchandise, fee, total, DeliveryDays.forZone(rate.zoneCode()));
+        } catch (ArithmeticException overflow) {
+            throw amountLimit();
+        }
+    }
+
+    private VariantPrice effectivePrice(UUID variantId, Instant at) {
+        return prices.findEffectivePublished(variantId, at)
+                .orElseThrow(() -> new BusinessConflictException("VARIANT_NOT_SELLABLE", "This cart variant is no longer available.", variantId));
+    }
+
+    private Delivery resolveDelivery(List<InventoryReservationService.Demand> stock, String province, String district, String ward, Instant at) {
+        var destination = addresses.resolveLocation(province, district, ward);
+        var origin = reservations.deliveryOrigin(stock);
+        return new Delivery(destination, origin, shipping.quote(origin.id(), origin.branchId(), destination.provinceCode(),
+                destination.districtCode(), destination.wardCode(), at));
+    }
+
+    private record Delivery(AddressResolver.Location destination, InventoryReservationService.CheckoutLocation origin,
+            ShippingService.Quote shippingQuote) { }
+
     @Transactional
     public CheckoutQuote checkoutQuote(SessionPrincipal actor, UUID quoteId, List<LineRequest> requested) {
         authorization.requirePermission(actor, PermissionCode.ORDER_PLACE);
@@ -126,7 +171,6 @@ public class CartQuoteService {
         if (!demand.equals(normalize(quote.items.stream().map(line -> new LineRequest(line.variantId, line.quantity)).toList()))) {
             throw new BusinessConflictException("CART_QUOTE_MISMATCH", "The cart changed. Review a new quote before checkout.");
         }
-        demand.forEach(line -> expiry.expireForVariant(line.variantId()));
         for (CartQuoteLine line : quote.items) {
             if (!line.priceVersion.variant().published()) {
                 throw new BusinessConflictException("VARIANT_NOT_SELLABLE", "This cart variant is no longer available.", line.variantId);
@@ -197,7 +241,8 @@ public class CartQuoteService {
                 quote.originLocationId, quote.originBranchId, quote.destinationProvinceCode, quote.destinationDistrictCode,
                 quote.destinationWardCode,
                 quote.shippingZoneCode, quote.merchandiseAmount.longValueExact(),quote.merchandiseDiscountAmount.longValueExact(), quote.shippingFeeAmount.longValueExact(),quote.shippingDiscountAmount.longValueExact(),
-                total, lines,adjustments.stream().map(a->new AdjustmentView(a.name(),a.layer(),a.amount(),a.acquisitionMode(),a.maskedCode(),a.voucherClaimId())).toList(), pickupLocations);
+                total, lines,adjustments.stream().map(a->new AdjustmentView(a.name(),a.layer(),a.amount(),a.acquisitionMode(),a.maskedCode(),a.voucherClaimId())).toList(), pickupLocations,
+                DeliveryDays.forZone(quote.shippingZoneCode));
     }
 
     public record LineRequest(@NotNull UUID variantId, @Positive @Max(10) long quantity) { }
@@ -205,11 +250,23 @@ public class CartQuoteService {
             UUID priceVersionId, long quantity, long unitPriceAmount, long totalAmount) { }
     public record FulfillmentQuote(String type, String destinationProvinceCode, String destinationDistrictCode,
             String destinationWardCode) { }
+    public record DeliveryDays(int min, int max) {
+        static DeliveryDays forZone(String zone) {
+            return switch (zone) {
+                case "LOCAL_CORE", "LOCAL_OUTER" -> new DeliveryDays(1, 2);
+                case "INTER_PROVINCE" -> new DeliveryDays(3, 5);
+                case null, default -> null;
+            };
+        }
+    }
+    public record ShippingEstimate(String currency, Instant calculatedAt, long merchandiseAmount, long shippingFeeAmount,
+            long estimatedTotalAmount, DeliveryDays deliveryDays) { }
     public record QuoteView(UUID id, Instant quotedAt, Instant expiresAt, String currency, String fulfillmentType,
             UUID originLocationId, UUID originBranchId, String destinationProvinceCode, String destinationDistrictCode,
             String destinationWardCode,
             String shippingZoneCode, long merchandiseAmount,long merchandiseDiscountAmount, long shippingFeeAmount,long shippingDiscountAmount, long totalAmount,
-            List<LineView> items,List<AdjustmentView> adjustments, List<InventoryReservationService.CheckoutLocation> pickupLocations) { }
+            List<LineView> items,List<AdjustmentView> adjustments, List<InventoryReservationService.CheckoutLocation> pickupLocations,
+            DeliveryDays deliveryDays) { }
     public record AdjustmentView(String name,String layer,long amount,String acquisitionMode,String maskedCode,UUID claimId){}
     public record CheckoutQuote(QuoteView quote, List<ProductVariant> variants, UUID shippingRuleId,PromotionService.Evaluation promotionEvaluation) { }
 }

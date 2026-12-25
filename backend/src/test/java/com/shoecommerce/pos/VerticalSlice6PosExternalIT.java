@@ -15,6 +15,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -143,6 +144,24 @@ class VerticalSlice6PosExternalIT {
     }
 
     @Test
+    void activatesScheduledPriceAtItsUtcBoundary() {
+        Fixture fixture = fixture("utc-price", 1);
+        UUID shiftId = pos.openShift(fixture.cashier(), fixture.registerId()).id();
+        Instant activation = clock.instant().plusSeconds(3_600);
+        jdbc.update("""
+                UPDATE pricing_variant_price SET valid_from=?
+                WHERE variant_id=(SELECT id FROM catalog_product_variant WHERE public_id=?) AND valid_to IS NULL
+                """, LocalDateTime.ofInstant(activation, ZoneOffset.UTC), fixture.variantId());
+
+        clock.set(activation.minusSeconds(1));
+        assertThat(pos.lookupBarcode(fixture.cashier(), shiftId, fixture.barcode()).saleState())
+                .isEqualTo(PosService.SaleState.PRICE_UNAVAILABLE);
+        clock.set(activation);
+        assertThat(pos.lookupBarcode(fixture.cashier(), shiftId, fixture.barcode()).saleState())
+                .isEqualTo(PosService.SaleState.SELLABLE);
+    }
+
+    @Test
     void exactIdentificationExplainsDraftRetiredMissingPriceAndLocalSoldOutStates() {
         Fixture draftBase = fixture("draft-state", 1);
         String draftBarcode = "000" + shortId();
@@ -160,8 +179,11 @@ class VerticalSlice6PosExternalIT {
 
         Fixture noPrice = fixture("no-price", 1);
         UUID noPriceShift = pos.openShift(noPrice.cashier(), noPrice.registerId()).id();
-        jdbc.update("UPDATE pricing_variant_price SET valid_to=? WHERE variant_id=(SELECT id FROM catalog_product_variant WHERE public_id=?) AND valid_to IS NULL",
+        clock.set(clock.instant().plusSeconds(1));
+        int expiredPrices = jdbc.update(
+                "UPDATE pricing_variant_price SET valid_to=? WHERE variant_id=(SELECT id FROM catalog_product_variant WHERE public_id=?) AND valid_to IS NULL",
                 Timestamp.from(clock.instant()), noPrice.variantId());
+        assertThat(expiredPrices).isOne();
         assertThat(pos.lookupBarcode(noPrice.cashier(), noPriceShift, noPrice.barcode()).saleState())
                 .isEqualTo(PosService.SaleState.PRICE_UNAVAILABLE);
 
@@ -179,6 +201,21 @@ class VerticalSlice6PosExternalIT {
         var local = pos.lookupBarcode(localSoldOut.cashier(), soldOutShift, localSoldOut.barcode());
         assertThat(local.saleState()).isEqualTo(PosService.SaleState.SOLD_OUT_HERE);
         assertThat(local.available()).isZero();
+    }
+
+    @Test
+    void saleReplayReturnsTheSameReceiptWithoutExpiringAnOnlineHold() {
+        Fixture fixture = fixture("replay-before-expiry", 2);
+        UUID shiftId = pos.openShift(fixture.cashier(), fixture.registerId()).id();
+        var first = pos.sell(fixture.cashier(), shiftId, fixture.variantId(), "same-sale");
+        var online = orders.checkout(fixture.customer(), pricing.quote(fixture.customer(), fixture.variantId()).id(),
+                "unrelated-online-hold");
+        clock.set(online.reservationExpiresAt());
+
+        var replay = pos.sell(fixture.cashier(), shiftId, fixture.variantId(), "same-sale");
+        assertThat(replay.created()).isFalse();
+        assertThat(replay.receipt()).isEqualTo(first.receipt());
+        assertThat(balance(fixture)).isEqualTo(new Balance(1, 1, 0));
     }
 
     @Test
@@ -202,6 +239,24 @@ class VerticalSlice6PosExternalIT {
                 online.reservationId())).isEqualTo("EXPIRED");
         assertThat(sale.total()).isEqualTo(125_000);
         assertCounts(fixture, 1, 1, 1);
+    }
+
+    @Test
+    void searchReleasesHoldsForBothMatchingVariants() {
+        Fixture first = fixture("search-hold", 1);
+        Fixture second = addVariant(first, "search-hold", 1);
+        var firstOrder = orders.checkout(first.customer(), pricing.quote(first.customer(), first.variantId()).id(),
+                "search-hold-first");
+        var secondOrder = orders.checkout(second.customer(), pricing.quote(second.customer(), second.variantId()).id(),
+                "search-hold-second");
+        UUID shiftId = pos.openShift(first.cashier(), first.registerId()).id();
+        clock.set(firstOrder.reservationExpiresAt());
+
+        var results = pos.search(first.cashier(), shiftId, "search-hold");
+        assertThat(results.stream().filter(variant -> List.of(first.variantId(), second.variantId()).contains(variant.id())))
+                .hasSize(2).allSatisfy(variant -> assertThat(variant.available()).isOne());
+        assertThat(jdbc.queryForList("SELECT status FROM commerce_order WHERE public_id IN (?, ?)",
+                String.class, firstOrder.id(), secondOrder.id())).containsExactly("CANCELLED", "CANCELLED");
     }
 
     @Test

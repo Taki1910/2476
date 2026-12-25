@@ -37,7 +37,8 @@ async function submit() {
       <input id="register-login" v-model="form.login" autocomplete="username" minlength="3" maxlength="254" pattern="[A-Za-z0-9._@+\-]{3,254}" required aria-describedby="register-hint" />
       <small id="register-hint">{{ t('3–254 characters: letters, numbers, . _ @ + −') }}</small>
       <label for="register-password">{{ t('Password') }}</label>
-      <input id="register-password" v-model="form.password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required />
+      <input id="register-password" v-model="form.password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required aria-describedby="register-password-hint" />
+      <small id="register-password-hint">{{ t('At least 12 characters.') }}</small>
       <label for="register-confirmation">{{ t('Confirm password') }}</label>
       <input id="register-confirmation" v-model="form.confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="72" required />
       <p v-if="form.error" class="form-error" role="alert">{{ messageLabel(form.error) }}</p>

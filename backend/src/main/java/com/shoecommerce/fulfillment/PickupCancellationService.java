@@ -18,6 +18,7 @@ public class PickupCancellationService {
 
     public CancellationView cancel(SessionPrincipal actor, UUID orderId, String key) {
         validateKey(key);
+        voids.requireMatchingReplayOrder(actor, orderId, key, false);
         var local = transactions.cancel(actor, orderId, key);
         var financial = voids.execute(local.financial());
         return new CancellationView(orderId, local.fulfillmentId(), "CANCELLED", financial);
@@ -25,6 +26,7 @@ public class PickupCancellationService {
 
     public VoidService.VoidView retry(SessionPrincipal actor, UUID orderId, String key) {
         validateKey(key);
+        voids.requireMatchingReplayOrder(actor, orderId, key, true);
         return voids.execute(transactions.retry(actor, orderId, key));
     }
 

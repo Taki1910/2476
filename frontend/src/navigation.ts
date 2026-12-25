@@ -19,5 +19,5 @@ export const storefrontScrollBehavior: RouterScrollBehavior = (to, from, savedPo
   if (to.name === 'catalog' && from.name === 'catalog' && to.query.view === 'all'
     && from.query.view !== 'all' && to.query.q === from.query.q) return false
   if (savedPosition && to.name === 'catalog') return catalogReady.then(() => savedPosition)
-  return savedPosition ?? (to.hash ? { el: to.hash, top: 16 } : { top: 0 })
+  return savedPosition ?? (to.hash ? { el: to.hash, top: 104 } : { top: 0 })
 }

@@ -63,6 +63,25 @@ class LoginRateLimitExternalIT {
         clock.at.updateAndGet(at->at.plusSeconds(60));
         assertThat(post("another-missing","wrong",true,"192.0.2.1").statusCode()).isEqualTo(401);
     }
+    @Test
+    void expiresAnAuthenticatedSessionAtEightHours() throws Exception {
+        String login = "session-" + UUID.randomUUID() + "@example.test";
+        String password = "Test-Only-Password-42";
+        Timestamp now = Timestamp.from(clock.instant());
+        jdbc.update("""
+                INSERT INTO iam_user_account(public_id,login_normalized,password_hash,status,auth_version,
+                    entity_version,created_at,updated_at) VALUES (?,?,?,'ENABLED',1,0,?,?)
+                """, UUID.randomUUID(), login, passwords.encode(password), now, now);
+        assertThat(post(login, password, true, "203.0.113.1").statusCode()).isEqualTo(200);
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/auth/me")).GET().build();
+        clock.at.updateAndGet(at -> at.plus(Duration.ofHours(8)).minusSeconds(1));
+        assertThat(client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        clock.at.updateAndGet(at -> at.plusSeconds(1));
+        var expired = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(expired.statusCode()).isEqualTo(401);
+        assertThat(json.readTree(expired.body()).get("code").asString()).isEqualTo("SESSION_AUTHORITY_STALE");
+    }
+
     private HttpResponse<String> post(String login,String password,boolean csrf,String forwarded) throws Exception {
         var request=HttpRequest.newBuilder(URI.create("http://localhost:"+port+"/api/v1/auth/login"))
                 .header("Content-Type","application/x-www-form-urlencoded").header("X-Forwarded-For",forwarded);

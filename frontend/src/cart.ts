@@ -6,10 +6,20 @@ export const MAX_CART_QUANTITY = 10
 export const MAX_CART_LINES = 50
 const storageKey = (owner: string | null) => `shoe-commerce:cart:v2:${owner ?? 'guest'}`
 
+export function savedCartDemand(owner: string): string | null | undefined {
+  try {
+    const raw = localStorage.getItem(storageKey(owner))
+    if (raw === null) return null
+    const saved = JSON.parse(raw)
+    if (saved?.owner !== owner || !Array.isArray(saved.items)) return undefined
+    return JSON.stringify(saved.items.length ? normalizeCartDemand(saved.items) : [])
+  } catch { return undefined }
+}
+
 // Display metadata only. Cached amounts are never sent as checkout authority.
 export type CartItem = {
   productId: string; productName: string; variantId: string; sku: string; size: string
-  color: string; image: string | null; amount: number; currency: 'VND'; quantity: number
+  color: string; image: string | null; amount: number; previewDiscountedAmount?: number; currency: 'VND'; quantity: number
 }
 
 export function restoreCart(raw: string | null): CartItem[] {
@@ -20,7 +30,8 @@ export function restoreCart(raw: string | null): CartItem[] {
     if (lines.length > MAX_CART_LINES) return []
     const valid = lines.filter(item => item && ['productId', 'productName', 'variantId', 'sku', 'size', 'color'].every(key => typeof item[key as keyof CartItem] === 'string')
       && (item.image === null || typeof item.image === 'string') && item.currency === 'VND'
-      && Number.isSafeInteger(item.amount) && item.amount >= 0)
+      && Number.isSafeInteger(item.amount) && item.amount >= 0
+      && (item.previewDiscountedAmount === undefined || (Number.isSafeInteger(item.previewDiscountedAmount) && item.previewDiscountedAmount >= 0)))
     if (!valid.length) return []
     return normalizeCartDemand(valid).map(demand => ({ ...valid.find(line => line.variantId.toLowerCase() === demand.variantId)!, ...demand }))
   } catch { return [] }
@@ -124,6 +135,26 @@ export function removeFromCart(variantId: string) {
   invalidateRejectedCheckout()
   cart.items = cart.items.filter(line => line.variantId !== variantId)
   persist()
+}
+
+export function restoreCartItem(item: CartItem, index?: number): 'restored' | 'max-lines' | 'checkout-pending' {
+  if (checkoutLocked.value) return 'checkout-pending'
+  const variantId = item.variantId.toLowerCase()
+  const quantity = Math.max(1, Math.min(MAX_CART_QUANTITY, Math.trunc(item.quantity) || 1))
+  const existing = cart.items.find(line => line.variantId === variantId)
+  if (existing) {
+    invalidateRejectedCheckout()
+    existing.quantity = Math.min(MAX_CART_QUANTITY, existing.quantity + quantity)
+    persist()
+    return 'restored'
+  }
+  if (cart.items.length >= MAX_CART_LINES) return 'max-lines'
+  invalidateRejectedCheckout()
+  const restored: CartItem = { ...item, variantId, quantity }
+  const insertAt = index != null && index >= 0 && index <= cart.items.length ? index : cart.items.length
+  cart.items.splice(insertAt, 0, restored)
+  persist()
+  return 'restored'
 }
 
 export function removePurchasedItems(items: CartDemand[], owner = cart.owner) {

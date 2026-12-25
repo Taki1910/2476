@@ -51,9 +51,9 @@ class PaymentAttemptServiceTest {
 
         when(actor.publicId()).thenReturn(accountId);
         when(accounts.findByPublicIdForUpdate(accountId)).thenReturn(Optional.of(mock(UserAccount.class)));
-        when(attempts.findScopedOrderId(accountId, "retryable-key")).thenReturn(Optional.empty());
         when(orders.findLockedByPublicId(orderId)).thenReturn(Optional.of(order));
         when(order.paymentFacts()).thenReturn(facts);
+        when(order.allowsVnPay()).thenReturn(true);
         when(payments.findLockedByOrderId(orderId)).thenReturn(Optional.empty());
         when(attempts.findByOwnerAccountPublicIdAndIdempotencyKey(accountId, "retryable-key"))
                 .thenReturn(Optional.empty());
@@ -72,5 +72,34 @@ class PaymentAttemptServiceTest {
                 .hasMessage("Payment provider is unavailable");
         verify(attempts, never()).save(any());
         verify(audit, never()).append(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void cashOrderCannotCreateOrReplayAnExternalPayment() {
+        var actor = mock(SessionPrincipal.class);
+        var accountId = UUID.randomUUID();
+        var orderId = UUID.randomUUID();
+        var accounts = mock(UserAccountRepository.class);
+        var orders = mock(CustomerOrderRepository.class);
+        var order = mock(CustomerOrder.class);
+        var facts = mock(CustomerOrder.PaymentFacts.class);
+        var provider = mock(PaymentProvider.class);
+        var payments = mock(PaymentRepository.class);
+        var attempts = mock(PaymentAttemptRepository.class);
+        var ownership = mock(OwnershipPolicy.class);
+        when(actor.publicId()).thenReturn(accountId);
+        when(accounts.findByPublicIdForUpdate(accountId)).thenReturn(Optional.of(mock(UserAccount.class)));
+        when(orders.findLockedByPublicId(orderId)).thenReturn(Optional.of(order));
+        when(order.paymentFacts()).thenReturn(facts);
+        when(facts.ownerAccountId()).thenReturn(accountId);
+        when(order.allowsVnPay()).thenReturn(false);
+        var service = new PaymentAttemptService(payments, attempts, orders, mock(InventoryReservationService.class),
+                mock(LocationRepository.class), mock(AuthorizationPolicy.class), ownership, mock(AuditWriter.class),
+                provider, Clock.systemUTC(), accounts);
+        assertThatThrownBy(() -> service.initiate(actor, orderId, "cash-order-key"))
+                .isInstanceOf(com.shoecommerce.platform.api.BusinessConflictException.class)
+                .hasFieldOrPropertyWithValue("code", "ORDER_NOT_PAYABLE");
+        verify(ownership).requireOwnership(actor, accountId);
+        org.mockito.Mockito.verifyNoInteractions(payments, attempts, provider);
     }
 }

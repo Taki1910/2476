@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, type Order } from '../api'
-import { errorCopy, formatDateTime, formatVnd } from '../format'
+import { errorCopy, formatDateTime, formatVnd, pendingCashLabel } from '../format'
 import { commerceCount, messageLabel, t } from '../i18n'
 
 const orders = ref<Order[]>([])
@@ -12,6 +12,7 @@ const loading = ref(true)
 const error = ref('')
 
 function status(order: Order) {
+  if (order.pickupStatus === 'PENDING_PAYMENT' && pendingCashLabel(order)) return pendingCashLabel(order)
   return ({
     PENDING_PAYMENT: 'Payment needed', CANCELLED: 'Order cancelled', PAID_WAITING_PREPARATION: 'Paid — waiting for preparation',
     READY_FOR_PICKUP: 'Ready for pickup', READY_FOR_DISPATCH: 'Ready for dispatch',

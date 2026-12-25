@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -42,8 +43,9 @@ class PaymentReconciliationServiceTest {
             providerObservedTransaction.set(fixture.transactions.active.get());
             return providerResult;
         });
-        when(fixture.results.apply(any())).thenAnswer(invocation -> {
+        when(fixture.results.apply(any(), any())).thenAnswer(invocation -> {
             assertThat(fixture.command.get().evidenceRecorded()).isTrue();
+            when(fixture.attempt.status()).thenReturn("SUCCEEDED");
             return VerifiedPaymentResultService.Result.APPLIED;
         });
 
@@ -100,19 +102,21 @@ class PaymentReconciliationServiceTest {
     @Test
     void suspiciousProviderStatusMovesPendingAttemptToReviewInsteadOfFailure() {
         Fixture fixture = fixture();
-        when(fixture.attempt.status()).thenReturn("REVIEW_REQUIRED");
         when(fixture.provider.query(any())).thenReturn(new PaymentQueryProvider.Result(
                 PaymentQueryProvider.Outcome.REVIEW_REQUIRED, "RESP", "00", "04", "998877", NOW,
                 "d".repeat(64)));
-        when(fixture.results.applyReview(any())).thenReturn(VerifiedPaymentResultService.Result.APPLIED);
+        when(fixture.results.applyReview(any(), any())).thenAnswer(invocation -> {
+            when(fixture.attempt.status()).thenReturn("REVIEW_REQUIRED");
+            return VerifiedPaymentResultService.Result.APPLIED;
+        });
 
         PaymentReconciliationService.View view = fixture.service.reconcile(
                 fixture.actor, fixture.attemptId, "same-key");
 
         assertThat(view.outcome()).isEqualTo("STILL_REVIEW_REQUIRED");
         assertThat(view.resolved()).isFalse();
-        verify(fixture.results).applyReview(any());
-        verify(fixture.results, never()).apply(any());
+        verify(fixture.results).applyReview(any(), any());
+        verify(fixture.results, never()).apply(any(), any());
     }
 
     @Test
@@ -130,14 +134,46 @@ class PaymentReconciliationServiceTest {
     }
 
     @Test
+    void anAbandonedQueryClosesWithoutDispatchingItsKeyAgain() {
+        Fixture fixture = fixture();
+        PaymentReconciliationCommand orphan = PaymentReconciliationCommand.create(
+                fixture.attemptId, fixture.actor.publicId(), "same-key", "REQORPHAN", NOW.minusSeconds(120));
+        fixture.command.set(orphan);
+
+        assertThatThrownBy(() -> fixture.service.reconcile(fixture.actor, fixture.attemptId, "same-key"))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+        assertThat(orphan.providerUnavailable()).isTrue();
+        assertThatThrownBy(() -> fixture.service.reconcile(fixture.actor, fixture.attemptId, "same-key"))
+                .isInstanceOf(PaymentProviderUnavailableException.class);
+        verifyNoInteractions(fixture.provider, fixture.results);
+    }
+
+    @Test
+    void localEvidenceWriteContentionRetriesWithoutAnotherQuery() {
+        Fixture fixture = fixture();
+        when(fixture.provider.query(any())).thenReturn(new PaymentQueryProvider.Result(
+                PaymentQueryProvider.Outcome.UNRESOLVED, "RESP", "91", "", null, null, "a".repeat(64)));
+        when(fixture.commands.findLockedByPublicId(any()))
+                .thenThrow(new IllegalStateException(new SQLException("lock timeout", "HYT00", 1222)))
+                .thenAnswer(invocation -> Optional.ofNullable(fixture.command.get()));
+
+        assertThat(fixture.service.reconcile(fixture.actor, fixture.attemptId, "same-key").outcome())
+                .isEqualTo("STILL_UNRESOLVED");
+        verify(fixture.provider, times(1)).query(any());
+    }
+
+    @Test
     void localApplyRetryUsesSavedEvidenceWithoutAnotherProviderQuery() {
         Fixture fixture = fixture();
         when(fixture.provider.query(any())).thenReturn(new PaymentQueryProvider.Result(
                 PaymentQueryProvider.Outcome.CONFIRMED_PAID, "RESP", "00", "00", "998877", NOW,
                 "b".repeat(64)));
-        when(fixture.results.apply(any()))
+        when(fixture.results.apply(any(), any()))
                 .thenThrow(new RuntimeException("simulated local SQL contention"))
-                .thenReturn(VerifiedPaymentResultService.Result.APPLIED);
+                .thenAnswer(invocation -> {
+                    when(fixture.attempt.status()).thenReturn("SUCCEEDED");
+                    return VerifiedPaymentResultService.Result.APPLIED;
+                });
 
         assertThatThrownBy(() -> fixture.service.reconcile(fixture.actor, fixture.attemptId, "same-key"))
                 .isInstanceOf(RuntimeException.class)
@@ -148,7 +184,7 @@ class PaymentReconciliationServiceTest {
 
         assertThat(retried.outcome()).isEqualTo("RESOLVED_PAID");
         verify(fixture.provider, times(1)).query(any());
-        verify(fixture.results, times(2)).apply(any());
+        verify(fixture.results, times(2)).apply(any(), any());
     }
 
     @Test
@@ -157,11 +193,34 @@ class PaymentReconciliationServiceTest {
         when(fixture.provider.query(any())).thenReturn(new PaymentQueryProvider.Result(
                 PaymentQueryProvider.Outcome.CONFIRMED_PAID, "RESP", "00", "00", "998877", NOW,
                 "e".repeat(64)));
-        when(fixture.results.apply(any())).thenReturn(VerifiedPaymentResultService.Result.ALREADY_PROCESSED);
+        when(fixture.results.apply(any(), any())).thenReturn(VerifiedPaymentResultService.Result.ALREADY_PROCESSED);
 
         fixture.service.reconcile(fixture.actor, fixture.attemptId, "same-key");
 
         verifyNoInteractions(fixture.audit);
+    }
+
+    @Test
+    void unresolvedQueryReplaysPaidStateWhenIpnWonBeforeTheAttemptLock() {
+        Fixture fixture = fixture();
+        when(fixture.provider.query(any())).thenReturn(new PaymentQueryProvider.Result(
+                PaymentQueryProvider.Outcome.UNRESOLVED, "RESP", "91", "", null, null, "a".repeat(64)));
+        when(fixture.results.lockAttempt(any(), eq(fixture.attemptId))).thenAnswer(invocation -> {
+            // The read projection still reports PENDING. IPN committed before the locked read.
+            when(fixture.attempt.status()).thenReturn("SUCCEEDED");
+            return new VerifiedPaymentResultService.LockedAttempt(null, fixture.attempt);
+        });
+
+        var first = fixture.service.reconcile(fixture.actor, fixture.attemptId, "same-key");
+        var replay = fixture.service.reconcile(fixture.actor, fixture.attemptId, "same-key");
+
+        assertThat(first.previousState()).isEqualTo("SUCCEEDED");
+        assertThat(first.currentState()).isEqualTo("SUCCEEDED");
+        assertThat(replay.currentState()).isEqualTo("SUCCEEDED");
+        assertThat(replay.replayed()).isTrue();
+        verify(fixture.provider, times(1)).query(any());
+        verify(fixture.results, never()).apply(any(), any());
+        verify(fixture.results, never()).applyReview(any(), any());
     }
 
     private static Fixture fixture() {
@@ -181,7 +240,7 @@ class PaymentReconciliationServiceTest {
         when(actor.publicId()).thenReturn(actorId);
         when(attempt.publicId()).thenReturn(attemptId);
         when(attempt.provider()).thenReturn("VNPAY");
-        when(attempt.status()).thenReturn("SUCCEEDED");
+        when(attempt.status()).thenReturn("PENDING");
         when(attempt.pending()).thenReturn(true);
         when(attempt.currency()).thenReturn("VND");
         when(attempt.amount()).thenReturn(BigDecimal.valueOf(125_000));
@@ -199,7 +258,7 @@ class PaymentReconciliationServiceTest {
         when(facts.getCreatedAt()).thenReturn(NOW.minusSeconds(60));
         when(facts.getProviderTransactionNo()).thenReturn(null);
         when(attempts.findReconciliationFacts(attemptId)).thenReturn(Optional.of(facts));
-        when(attempts.findByPublicId(attemptId)).thenReturn(Optional.of(attempt));
+        when(results.lockAttempt(orderId, attemptId)).thenReturn(new VerifiedPaymentResultService.LockedAttempt(null, attempt));
         when(locations.findByPublicId(locationId)).thenReturn(Optional.of(location));
         when(location.id()).thenReturn(7L); when(location.branchId()).thenReturn(3L);
         AtomicReference<PaymentReconciliationCommand> command = new AtomicReference<>();

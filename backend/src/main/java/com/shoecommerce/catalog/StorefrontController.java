@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,11 +18,17 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.shoecommerce.pricing.PriceQuoteService;
 import com.shoecommerce.pricing.CartQuoteService;
+import com.shoecommerce.pricing.CartQuoteService.LineRequest;
 import com.shoecommerce.identity.SessionPrincipal;
+import com.shoecommerce.platform.api.LegacyApiDeprecation;
 import com.shoecommerce.promotion.PromotionService;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Size;
 
 @RestController
 @RequestMapping("/api/v1/storefront")
@@ -50,15 +58,27 @@ public class StorefrontController {
         return catalog.detail(productId);
     }
 
+    @GetMapping("/products/{productId}/variants/{variantId}/branches")
+    ResponseEntity<List<BranchAvailability>> branches(@PathVariable UUID productId, @PathVariable UUID variantId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(catalog.branches(productId, variantId));
+    }
+
     @GetMapping("/hero")
     StorefrontCatalogService.HeroCarousel hero() {
         return catalog.hero();
     }
 
+    @GetMapping("/shipping-benefits")
+    StorefrontCatalogService.ShippingBenefit shippingBenefits() {
+        return catalog.shippingBenefits();
+    }
+
+    @Deprecated
     @PostMapping("/price-quotes")
     @ResponseStatus(HttpStatus.CREATED)
     PriceQuoteService.QuoteView quote(@AuthenticationPrincipal SessionPrincipal actor,
-            @Valid @RequestBody QuoteRequest request) {
+            @Valid @RequestBody QuoteRequest request, HttpServletResponse response) {
+        LegacyApiDeprecation.mark(response, "/api/v1/storefront/cart-quotes");
         return pricing.quote(actor, request.variantId());
     }
 
@@ -67,6 +87,17 @@ public class StorefrontController {
     @PostMapping("/cart-quotes") @ResponseStatus(HttpStatus.CREATED)
     CartQuoteService.QuoteView cartQuote(@AuthenticationPrincipal SessionPrincipal actor,
             @Valid @RequestBody CartQuoteRequest request) { return cartPricing.quote(actor, request.items(), request.fulfillment(), request.selection()); }
+
+    @PostMapping("/shipping-estimates")
+    ResponseEntity<CartQuoteService.ShippingEstimate> shippingEstimate(@Valid @RequestBody ShippingEstimateRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(cartPricing.estimateShipping(request.items(),
+                request.destinationProvinceCode(), request.destinationDistrictCode(), request.destinationWardCode()));
+    }
+
+    record ShippingEstimateRequest(@NotEmpty @Size(max = 50) List<@NotNull @Valid LineRequest> items,
+            @NotBlank @Size(max = 32) String destinationProvinceCode,
+            @NotBlank @Size(max = 32) String destinationDistrictCode,
+            @NotBlank @Size(max = 32) String destinationWardCode) { }
 
     record CartQuoteRequest(@jakarta.validation.constraints.NotEmpty @jakarta.validation.constraints.Size(max = 50)
             @Valid List<CartQuoteService.LineRequest> items, @Valid CartQuoteService.FulfillmentQuote fulfillment,

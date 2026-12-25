@@ -6,7 +6,9 @@ import java.time.Instant;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.shoecommerce.catalog.ProductVariant;
 import com.shoecommerce.identity.AuthorizationPolicy;
@@ -27,10 +29,12 @@ public class PriceQuoteService {
     private final AuthorizationPolicy authorization;
     private final Clock clock;
     private final CheckoutHoldExpiryService checkoutExpiry;
+    private final TransactionTemplate transactions;
 
     public PriceQuoteService(PriceQuoteRepository quotes, VariantPriceRepository prices,
             InventoryBalanceRepository balances, AuthorizationPolicy authorization, Clock clock,
-            CheckoutHoldExpiryService checkoutExpiry) {
+            CheckoutHoldExpiryService checkoutExpiry, PlatformTransactionManager transactionManager) {
+        this.transactions = new TransactionTemplate(transactionManager);
         this.quotes = quotes;
         this.prices = prices;
         this.balances = balances;
@@ -39,10 +43,13 @@ public class PriceQuoteService {
         this.checkoutExpiry = checkoutExpiry;
     }
 
-    @Transactional
     public QuoteView quote(SessionPrincipal actor, UUID variantId) {
         authorization.requirePermission(actor, PermissionCode.CATALOG_BROWSE);
         checkoutExpiry.expireForVariant(variantId);
+        return transactions.execute(status -> createQuote(actor, variantId));
+    }
+
+    private QuoteView createQuote(SessionPrincipal actor, UUID variantId) {
         Instant quotedAt = clock.instant();
         VariantPrice price = prices.findEffectivePublished(variantId, quotedAt)
                 .orElseThrow(() -> new ResourceNotFoundException("STOREFRONT_VARIANT_NOT_FOUND", "Variant not found."));
@@ -52,6 +59,10 @@ public class PriceQuoteService {
         PriceQuote quote = quotes.save(PriceQuote.create(actor.accountId(), price, quotedAt, quotedAt.plus(VALIDITY)));
         return new QuoteView(quote.publicId(), price.variantPublicId(), price.publicId(), quote.amount(),
                 quote.currency(), quote.quotedAt(), quote.expiresAt());
+    }
+
+    public void expireOwnedQuoteHolds(SessionPrincipal actor, UUID quoteId) {
+        quotes.findOwnedVariantId(quoteId, actor.accountId()).ifPresent(checkoutExpiry::expireForVariant);
     }
 
     @Transactional
@@ -68,7 +79,6 @@ public class PriceQuoteService {
         if (!variant.published()) {
             throw new BusinessConflictException("VARIANT_NOT_SELLABLE", "This variant is no longer available for checkout.");
         }
-        checkoutExpiry.expireForVariant(variant.publicId());
         return new CheckoutQuote(quote.publicId(), quote.priceVersion().publicId(), variant,
                 quote.amount(), quote.currency());
     }

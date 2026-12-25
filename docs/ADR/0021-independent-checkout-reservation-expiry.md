@@ -21,7 +21,10 @@ near quote expiry.
   server default is 15 minutes and the client cannot submit this value.
 - Expose `reservationExpiresAt` in the customer-safe Order response so post-
   checkout UI never presents the quote deadline as the stock-hold deadline.
-- Keep lazy expiry. Quote and checkout paths normalize the requested variant.
+- Keep lazy expiry. Quote, checkout, and POS normalize the requested variants
+  before opening their main transaction. The main transaction still checks its
+  own price, stock, and replay invariants. Each expired order is normalized
+  independently so the caller needs only one connection at a time.
   Catalog detail limits discovery to the requested product; catalog browse
   selects only published variants with an `ADOPTED`, deadline-passed checkout
   hold. Discovery uses the V12 status/deadline index, then each affected variant

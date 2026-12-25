@@ -85,7 +85,9 @@ delivery dispatch it atomically:
 
 Handover/dispatch and cancellation use the same Order then Fulfillment lock
 order, so exactly one wins. Accept/ready/dispatch/delivered transitions lock the
-same rows and permit exactly one valid state change. Provider calls remain
+same rows and permit exactly one valid state change. These commands resolve the
+immutable fulfillment-to-order foreign key before opening the write transaction.
+Authorization and state checks still run against the locked fulfillment. Provider calls remain
 outside the local transaction and retries reuse the original idempotency key.
 
 ## Authorization and public contracts

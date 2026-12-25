@@ -16,6 +16,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Random;
 
@@ -66,6 +67,16 @@ class FitImageAnalyzerTest {
                 .hasMessage("The image must be 5 MB or smaller.");
         assertThatThrownBy(() -> analyzer.analyze(smallImage()))
                 .hasMessage("Use an image at least 480 px per side and no more than 12 megapixels.");
+    }
+
+    @Test
+    void rejectsTruncatedPngAndJpegAsInvalidImages() {
+        for (String format : new String[] {"PNG", "JPEG"}) {
+            byte[] truncated = Arrays.copyOf(encoded(900, 1200, format), 24);
+            assertThatThrownBy(() -> analyzer.analyze(truncated))
+                    .isInstanceOf(com.shoecommerce.platform.api.InvalidRequestException.class)
+                    .extracting("code").isEqualTo("FIT_IMAGE_INVALID");
+        }
     }
 
     private void assertMeasurement(String name, byte[] bytes, double length, double width, double tolerance) {

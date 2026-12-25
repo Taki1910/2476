@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -19,9 +20,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.shoecommerce.identity.AccountUserDetailsService;
+import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.SessionPrincipal;
+import com.shoecommerce.platform.api.BusinessConflictException;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -32,10 +37,35 @@ class ShippingC1ExternalIT {
     @Autowired AddressResolver addresses;
     @Autowired PasswordEncoder encoder;
     @Autowired AccountUserDetailsService users;
+    @Autowired AuthorizationPolicy authorization;
+    @Autowired PlatformTransactionManager transactionManager;
 
     @BeforeEach
     void retirePublishedRules() {
         jdbc.update("UPDATE shipping_rate_rule SET status='RETIRED',retired_at=SYSUTCDATETIME() WHERE status='PUBLISHED'");
+    }
+
+    @Test
+    void resolvesTwoLevelAddressesWithoutRepeatingProvinceOrMixingLegacyWards() {
+        var provinces = addresses.provinces();
+        assertThat(provinces).hasSize(34);
+        int count = 0;
+        for (var province : provinces) {
+            String key = "VN" + province.code();
+            var wards = addresses.wards(province.code(),key);
+            assertThat(wards).isNotEmpty();
+            count += wards.size();
+            var first = wards.getFirst();
+            var resolved = addresses.resolve(province.code(),key,first.code(),"12 Nguyễn Huệ");
+            assertThat(resolved.canonicalAddress()).isEqualTo("12 Nguyễn Huệ, " + first.label() + ", " + province.label());
+            assertThat(resolved.datasetVersion()).isEqualTo("VN-2026-09-20");
+        }
+        assertThat(count).isEqualTo(3321);
+        for (String wrongWard : java.util.List.of("DEMO-760-01","00004")) {
+            assertThatThrownBy(() -> addresses.resolveLocation("79","VN79",wrongWard))
+                    .isInstanceOf(com.shoecommerce.platform.api.InvalidRequestException.class)
+                    .hasFieldOrPropertyWithValue("code","ADDRESS_WARD_UNKNOWN");
+        }
     }
 
     @Test
@@ -86,6 +116,40 @@ class ShippingC1ExternalIT {
     }
 
     @Test
+    void invalidationReportsConflictWhenAnotherOperatorJustRetiredTheRevision() throws Exception {
+        SessionPrincipal admin = shippingAdmin();
+        UUID revision = rule(admin.publicId(), "GLOBAL", null, null, "79", "760", 20_000, 1,
+                Timestamp.from(Instant.now()));
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var delayedUpdate = new JdbcTemplate(jdbc.getDataSource()) {
+                @Override
+                public int update(String sql, Object... arguments) {
+                    if (sql.startsWith("UPDATE shipping_rate_rule SET status=?, invalidated_at")) {
+                        try {
+                            executor.submit(() -> shipping.transition(admin, revision, "RETIRED"))
+                                    .get(10, java.util.concurrent.TimeUnit.SECONDS);
+                        } catch (InterruptedException exception) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(exception);
+                        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException exception) {
+                            throw new AssertionError(exception);
+                        }
+                    }
+                    return super.update(sql, arguments);
+                }
+            };
+            ShippingService invalidator = new ShippingService(delayedUpdate, authorization, Clock.systemUTC(), addresses);
+            var transaction = new TransactionTemplate(transactionManager);
+            assertThatThrownBy(() -> transaction.execute(status -> invalidator.transition(admin, revision, "INVALIDATED")))
+                    .isInstanceOfSatisfying(BusinessConflictException.class,
+                            error -> assertThat(error.code()).isEqualTo("SHIPPING_RULE_TRANSITION"));
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM shipping_rate_rule WHERE public_id=?", String.class, revision))
+                .isEqualTo("RETIRED");
+        shipping.requireQuoteUsable(revision);
+    }
+
+    @Test
     void exactLocationDistrictWinsAndRetiredQuoteRemainsUsableUntilInvalidated() {
         SessionPrincipal admin=shippingAdmin(); UUID branch=UUID.randomUUID(),location=UUID.randomUUID(); Timestamp now=Timestamp.from(Instant.now());
         jdbc.update("INSERT INTO org_branch(public_id,code,name,enabled,created_at) VALUES (?, ?, 'Shipping branch',1,?)",branch,"SHP-"+branch.toString().substring(0,8),now);
@@ -125,7 +189,15 @@ class ShippingC1ExternalIT {
         createLocation(branch,own,now); jdbc.update("INSERT INTO org_location(public_id,branch_id,code,name,enabled,created_at) SELECT ?,id,?,'Foreign location',1,? FROM org_branch WHERE public_id=?",foreign,"LOC-"+foreign.toString().substring(0,8),now,branch);
         SessionPrincipal scoped=account(own,"SHIPPING_RATE_MANAGE"), identityOnly=account(null,"IDENTITY_MANAGE"), staffOnly=account(own,"STAFF_MANAGE_SCOPED"), admin=shippingAdmin();
         var ownDraft=new ShippingService.Draft(null,1,"LOCATION",own,"48","492","INTER_PROVINCE",1,1,Instant.now(),null);
-        assertThat(shipping.createDraft(scoped,ownDraft).originLocationId()).isEqualTo(own);
+        var ownRule = shipping.createDraft(scoped, ownDraft);
+        var foreignDraft = new ShippingService.Draft(null, 1, "LOCATION", foreign, "48", "492",
+                "INTER_PROVINCE", 10, 1, Instant.now(), null);
+        var foreignRule = shipping.createDraft(account(foreign, "SHIPPING_RATE_MANAGE"), foreignDraft);
+        assertThat(ownRule.originLocationId()).isEqualTo(own);
+        assertThat(shipping.rules(scoped)).extracting(ShippingService.RuleView::id).contains(ownRule.id())
+                .doesNotContain(foreignRule.id());
+        assertThatThrownBy(() -> shipping.editDraft(scoped, foreignRule.id(), foreignDraft))
+                .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(()->shipping.createDraft(scoped,new ShippingService.Draft(null,1,"LOCATION",foreign,"48","492","INTER_PROVINCE",1,1,Instant.now(),null))).isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(()->shipping.createDraft(scoped,new ShippingService.Draft(null,1,"GLOBAL",null,"48",null,"INTER_PROVINCE",1,1,Instant.now(),null))).isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(()->shipping.createDraft(identityOnly,new ShippingService.Draft(null,1,"GLOBAL",null,"48",null,"INTER_PROVINCE",1,1,Instant.now(),null))).isInstanceOf(AccessDeniedException.class);

@@ -90,7 +90,7 @@ features into MVP scope or resolve their `OPEN DECISION` policies.
 | BR-INV-109 | Implemented Transfer is only `DRAFT -> DISPATCHED -> RECEIVED`; Draft has no stock effect, dispatch is full multi-line `TRANSFER_OUT`, and receipt is full multi-line `TRANSFER_IN`. Partial receipt and post-dispatch reversal are not admitted. |
 | BR-INV-110 | Transfer requires distinct enabled Locations, `INVENTORY_TRANSFER`, and active actor scope to both exact Locations for create, mutation and replay. |
 | BR-INV-111 | Create, dispatch and receive use one actor/key/action/fingerprint identity each. Exact replay returns the recorded transfer; changed action or payload conflicts. All lines validate before mutation and balance locks follow canonical Location-then-Variant order. |
-| BR-INV-112 | Physical-return movement is not Transfer and remains unimplemented until REQ-FUL-003 supplies Return/inspection evidence. |
+| BR-INV-112 | In [ADR-0048](ADR/0048-return-refund-and-size-exchange.md), staff inspection of a received return can record an idempotent `RETURN_RESTOCK` movement at the fulfillment location. Exchange issuance consumes its dedicated replacement reservation and records `EXCHANGE_ISSUE`. |
 
 ### Checkout and order
 

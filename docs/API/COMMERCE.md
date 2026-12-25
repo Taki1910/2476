@@ -11,7 +11,7 @@ this index does not authorize a new endpoint or a client-side pricing calculatio
 | Method / path | Contract source | Actor and behavior | Consumer / verification |
 |---|---|---|---|
 | GET `/api/v1/storefront/promotions` | StorefrontPromotionController; VoucherService.Page/PublicOffer | Public, page >= 0, size 1–100; published/discoverable only | OffersView; PromotionC3DiscoveryClaimExternalIT |
-| GET `/api/v1/storefront/promotions/{familyId}` | VoucherService.PublicOffer | Public; safe unavailable 404; no private CODE disclosure | Offer detail; same suite |
+| GET `/api/v1/storefront/promotions/{familyId}` | VoucherService.PublicOffer | Public; safe unavailable 404; includes `code` only for a published, publicly discoverable CODE family linked by a storefront placement | Offer detail/banner; same suite |
 | GET `/api/v1/me/voucher-claims` | VoucherClaimController; Page/SavedClaim | CUSTOMER; account-owned, paginated | My Vouchers; discovery/claim suite |
 | PUT `/api/v1/me/voucher-claims/{familyId}` | VoucherService.ClaimView | CUSTOMER; atomic natural-key replay; no usage on save | Save action; discovery/claim concurrency tests |
 | GET/POST `/api/v1/operations/promotions` | PromotionController; RuleView/Draft | PROMOTION_MANAGE; server validation; create draft | Promotion administration; PromotionC3AdministrationExternalIT |
@@ -20,6 +20,21 @@ this index does not authorize a new endpoint or a client-side pricing calculatio
 | POST `/api/v1/operations/promotions/{id}/retire` or `/invalidate` | RuleView | PROMOTION_MANAGE; explicit transition, different accepted-quote semantics | Same; stale quote tests |
 | PUT `/api/v1/operations/promotions/voucher-claims/{claimId}/revoke` | ClaimView | PROMOTION_MANAGE; terminal replay, audit | Same |
 | GET `/api/v1/reference/provinces/{provinceCode}/districts/{districtCode}/wards` | ShippingController; AddressResolver.Reference | Public; enabled `DEMO-2026` wards in the selected hierarchy | CartView; ShippingC1ExternalIT |
+| GET `/api/v1/reference/provinces` and `/api/v1/reference/provinces/{provinceCode}/districts` | ShippingController | Public; eligible geographic options | CartView |
+| POST `/api/v1/storefront/shipping-estimates` | StorefrontController; CartQuoteService.ShippingEstimate; [ADR-0043](../ADR/0043-public-guest-shipping-estimate.md) | Public with CSRF; read-only, before offers; 20/minute per peer IP | Guest CartView |
+| GET `/api/v1/storefront/products/styling-availability` | StylingController | Public, read-only, no-store. Returns `{"available": false}` if disabled or no key is configured. A true flag describes local configuration. It does not send data to or check the provider. | Fit Assistant before offering an outfit upload |
+| POST `/api/v1/storefront/products/{productId}/styling-check` | StylingController / StylingService | Public with CSRF. Body is one raw JPEG/PNG, max 2 MiB, 2048 px per side. No query, multipart, JSON, remote image URL or prompt is accepted. `Accept-Language` is mapped to VI/EN. The adapter gets a fresh JPEG (max 768 px per side) plus backend-selected catalog context. | Fit Assistant |
+
+The styling POST intentionally replaces the former multipart and query contract.
+Unsupported media gets HTTP 415 (`STYLING_IMAGE_ONLY`). Extra query parameters
+get HTTP 400 with the same code. Invalid or oversized image data gets HTTP 400
+(`STYLING_IMAGE_INVALID`). The POST allows 5 image requests per minute per
+peer IP and 30 per minute per application instance. HTTP 429
+(`STYLING_RATE_LIMITED`) includes `Retry-After`. Two in-flight styling
+analyses per instance share the existing capacity gate. Styling considers at
+most 12 other products with a currently priced, published variant and available
+stock at an enabled Location and Branch. The checks run without trusting
+caller-supplied forwarding headers.
 
 The promotion controllers and services above are in
 `backend/src/main/java/com/shoecommerce/promotion/`. Authentication/CSRF and the

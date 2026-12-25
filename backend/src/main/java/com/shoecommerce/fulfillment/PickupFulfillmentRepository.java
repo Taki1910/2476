@@ -1,5 +1,6 @@
 package com.shoecommerce.fulfillment;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.List;
@@ -19,10 +20,13 @@ public interface PickupFulfillmentRepository extends JpaRepository<PickupFulfill
     boolean existsByOrder(CustomerOrder order);
     Optional<PickupFulfillment> findByOrder(CustomerOrder order);
 
+    @Query("select f from PickupFulfillment f join fetch f.order where f.order in :orders")
+    List<PickupFulfillment> findByOrderIn(@Param("orders") Collection<CustomerOrder> orders);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<PickupFulfillment> findLockedByOrder(CustomerOrder order);
 
-    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NEVER)
     @Query(value = "SELECT order_id FROM pickup_fulfillment WHERE public_id = :fulfillmentId", nativeQuery = true)
     Optional<Long> findOrderId(@Param("fulfillmentId") UUID fulfillmentId);
 
@@ -37,4 +41,7 @@ public interface PickupFulfillmentRepository extends JpaRepository<PickupFulfill
 
     @Query(value = "SELECT public_id FROM pickup_fulfillment WHERE delivered_by_account_public_id = :actorId AND delivery_idempotency_key = :key", nativeQuery = true)
     Optional<UUID> findDeliveryReplayId(@Param("actorId") UUID actorId, @Param("key") String key);
+
+    @Query(value = "SELECT public_id FROM pickup_fulfillment WHERE cancelled_by_account_public_id = :actorId AND refusal_key = :key", nativeQuery = true)
+    Optional<UUID> findRefusalReplayId(@Param("actorId") UUID actorId, @Param("key") String key);
 }

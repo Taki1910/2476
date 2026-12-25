@@ -118,6 +118,22 @@ final class VnPayQueryProvider implements PaymentQueryProvider {
         if (!crypto.verifies(responseChecksum(fields), supplied)) {
             throw new PaymentReconciliationResultMismatchException("VNPAY QueryDr response could not be verified");
         }
+        String responseCode = fields.get("vnp_ResponseCode");
+        if (!responseCode.matches("\\d{2}")) {
+            throw new PaymentReconciliationResultMismatchException("VNPAY QueryDr response could not be verified");
+        }
+        String digest = VnPayCrypto.sha256(responseChecksum(fields));
+        if (!"00".equals(responseCode)) {
+            if ((!fields.get("vnp_TmnCode").isEmpty() && !tmnCode.equals(fields.get("vnp_TmnCode")))
+                    || (!fields.get("vnp_Command").isEmpty() && !COMMAND.equals(fields.get("vnp_Command")))
+                    || (!fields.get("vnp_TxnRef").isEmpty()
+                            && !request.originalMerchantReference().equals(fields.get("vnp_TxnRef")))) {
+                throw new PaymentReconciliationResultMismatchException("VNPAY QueryDr response does not match the payment attempt");
+            }
+            return new Result(Outcome.UNRESOLVED, fields.get("vnp_ResponseId"), responseCode,
+                    fields.get("vnp_TransactionStatus"), VnPayCrypto.transactionNumber(fields.get("vnp_TransactionNo")),
+                    parsePaymentTime(fields.get("vnp_PayDate")), digest);
+        }
         long expectedAmount;
         long providerAmount;
         try {
@@ -136,16 +152,14 @@ final class VnPayQueryProvider implements PaymentQueryProvider {
                 || !"01".equals(fields.get("vnp_TransactionType"))) {
             throw new PaymentReconciliationResultMismatchException("VNPAY QueryDr response does not match the payment attempt");
         }
-        String responseCode = fields.get("vnp_ResponseCode");
         String status = fields.get("vnp_TransactionStatus");
-        String transactionNo = fields.get("vnp_TransactionNo");
-        if (!responseCode.matches("\\d{2}") || !status.matches("\\d{2}")
-                || !transactionNo.matches("\\d{1,32}")) {
+        String transactionNo = VnPayCrypto.transactionNumber(fields.get("vnp_TransactionNo"));
+        if (!status.matches("\\d{2}") || (transactionNo != null && !transactionNo.matches("\\d{1,32}"))
+                || ("00".equals(status) && transactionNo == null)) {
             throw new PaymentReconciliationResultMismatchException("VNPAY QueryDr response could not be verified");
         }
         return new Result(classify(responseCode, status), fields.get("vnp_ResponseId"), responseCode, status,
-                transactionNo, parsePaymentTime(fields.get("vnp_PayDate")),
-                VnPayCrypto.sha256(responseChecksum(fields)));
+                transactionNo, parsePaymentTime(fields.get("vnp_PayDate")), digest);
     }
 
     static Outcome classify(String responseCode, String status) {

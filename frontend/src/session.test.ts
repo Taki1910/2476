@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from './api'
-import { clearPrivateSession, loadSession, refreshSessionRoute, session, SESSION_CHANGE_CHANNEL, SESSION_CHANGE_SOURCE, signIn, signOut } from './session'
+import { clearPrivateSession, GUEST_DELIVERY_AREA_KEY, loadSession, refreshSessionRoute, session, SESSION_CHANGE_CHANNEL, SESSION_CHANGE_SOURCE, signIn, signedInDeliveryKey, signOut } from './session'
 import { activateCart, addToCart, cart, syncCartStorage } from './cart'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -105,5 +105,58 @@ describe('backend-authoritative session', () => {
     vi.mocked(api.login).mockRejectedValueOnce(new Error('rejected'))
     await expect(signIn('test-account', 'test-only-value')).rejects.toThrow('rejected')
     expect(postMessage).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the session available for a logout retry when the server still sees the account', async () => {
+    const account = { accountId: 'one', login: 'one', roles: [], permissions: [] }
+    session.account = account
+    const logout = vi.spyOn(api, 'logout').mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce(undefined)
+    vi.spyOn(api, 'me').mockResolvedValue(account)
+    await expect(signOut()).rejects.toThrow('network')
+    expect(session.account).toEqual(account)
+    await expect(signOut()).resolves.toBe('/')
+    expect(logout).toHaveBeenCalledTimes(2)
+    expect(session.account).toBeUndefined()
+  })
+
+  it('finishes logout when the response was lost but the session is already gone', async () => {
+    session.account = { accountId: 'one', login: 'one', roles: [], permissions: [] }
+    vi.spyOn(api, 'logout').mockRejectedValue(new TypeError('network'))
+    vi.spyOn(api, 'me').mockRejectedValue(new ApiError(401, 'UNAUTHORIZED', 'Session ended'))
+    await expect(signOut()).resolves.toBe('/')
+    expect(session.account).toBeUndefined()
+  })
+
+  it('keeps login usable on 401/429 rejections while failing closed on 503/network errors', async () => {
+    vi.spyOn(api, 'login').mockRejectedValueOnce(new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid credentials'))
+    await expect(signIn('test-account', 'wrong-password')).rejects.toMatchObject({ status: 401 })
+    expect(session).toMatchObject({ loaded: true, unavailable: false, account: undefined })
+
+    vi.mocked(api.login).mockRejectedValueOnce(new ApiError(429, 'AUTH_RATE_LIMITED', 'Slow down'))
+    await expect(signIn('test-account', 'wrong-password')).rejects.toMatchObject({ status: 429 })
+    expect(session).toMatchObject({ loaded: true, unavailable: false, account: undefined })
+
+    vi.mocked(api.login).mockRejectedValueOnce(new ApiError(503, 'AUTH_UNAVAILABLE', 'Down'))
+    await expect(signIn('test-account', 'password')).rejects.toMatchObject({ status: 503 })
+    expect(session).toMatchObject({ loaded: false, unavailable: true, account: undefined })
+
+    vi.mocked(api.login).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(signIn('test-account', 'password')).rejects.toThrow('Failed to fetch')
+    expect(session).toMatchObject({ loaded: false, unavailable: true, account: undefined })
+  })
+
+  it('clears signed-in delivery draft and guest area draft on clearPrivateSession', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    })
+    session.account = { accountId: 'acc-9', login: 'cust', roles: [], permissions: [] }
+    store.set(GUEST_DELIVERY_AREA_KEY, '{"provinceCode":"79"}')
+    store.set(signedInDeliveryKey('acc-9'), '{"fulfillmentType":"DELIVERY"}')
+    clearPrivateSession()
+    expect(store.has(GUEST_DELIVERY_AREA_KEY)).toBe(false)
+    expect(store.has(signedInDeliveryKey('acc-9'))).toBe(false)
   })
 })

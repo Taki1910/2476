@@ -109,6 +109,18 @@ Correlation reads must be separate single-table statements in short independent
 read transactions. Even a read-only JOIN from child to Order can retain the
 child's shared lock while waiting on Order and deadlock with a parent-first
 writer; `REQUIRES_NEW` around that JOIN alone does not prevent the inversion.
+On VNPAY IPN and QueryDr, read the correlation before the result transaction and
+verify the attempt under the Order -> Payment -> Attempt locks. Cancellation
+checks replay scope before its transaction and validates replay again after
+locking the actor and Order. Payment initiation checks that a replay attempt
+belongs to the locked Payment by its foreign key.
+Checkout and POS first look for a committed replay with the same key. If one
+exists, they return it after verifying the original request. Otherwise they
+normalize expiry before entering the write transaction, where the existing
+command lock still guards the final replay check and write.
+Delivery checkout verifies replay using the address codes, address line and
+resolution version stored on the original fulfillment. New checkouts still
+resolve the current address reference data before placing the order.
 Expiry normalization uses one short transaction per expired order, so cleanup
 never acquires the next Order while retaining the previous order's Balance locks.
 

@@ -1,9 +1,10 @@
 package com.shoecommerce.merchandising;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -80,7 +81,7 @@ public class MerchandisingRecommendationService {
     }
 
     static List<Candidate> selectEvidence(List<Candidate> source, List<UUID> productIds) {
-        List<UUID> selected = productIds == null ? List.of() : List.copyOf(productIds);
+        List<UUID> selected = productIds == null ? List.of() : productIds;
         if (selected.size() > 8 || selected.stream().anyMatch(java.util.Objects::isNull)
                 || new java.util.HashSet<>(selected).size() != selected.size()) {
             throw new InvalidRequestException("MERCHANDISING_AI_PRODUCTS_INVALID",
@@ -146,7 +147,7 @@ public class MerchandisingRecommendationService {
     private static String value(String value) { return value == null ? "" : value; }
 
     private List<BaseRow> products(Instant at) {
-        Timestamp now = Timestamp.from(at);
+        LocalDateTime now = LocalDateTime.ofInstant(at, ZoneOffset.UTC);
         return jdbc.query("""
                 SELECT products.public_id,products.name,products.category,products.collection,
                        products.primary_image,products.hero_image,products.new_arrival,
@@ -179,27 +180,44 @@ public class MerchandisingRecommendationService {
 
     private Map<UUID, SalesRow> sales(Instant start, Instant end) {
         Map<UUID, SalesRow> result = new HashMap<>();
+        LocalDateTime from = LocalDateTime.ofInstant(start, ZoneOffset.UTC);
+        LocalDateTime to = LocalDateTime.ofInstant(end, ZoneOffset.UTC);
         jdbc.query("""
-                WITH evidence AS (
-                    SELECT items.public_id AS item_id,variants.product_id,items.quantity,
-                           items.unit_price_amount*items.quantity AS gross_amount,
-                           items.unit_price_amount*items.quantity-
-                               COALESCE((SELECT SUM(adjustments.applied_amount)
-                                   FROM commerce_order_item_adjustment adjustments
-                                   WHERE adjustments.order_item_public_id=items.public_id),0) AS paid_amount,
-                           COALESCE((SELECT SUM(allocations.amount) FROM payment_void_allocation allocations
-                                   WHERE allocations.component_type='ORDER_ITEM'
-                                     AND allocations.component_public_id=items.public_id
-                                     AND allocations.status='SUCCEEDED'),0) AS voided_amount,
-                           CASE WHEN orders.channel='ONLINE' THEN (
-                               SELECT MIN(attempts.resolved_at) FROM payment_attempt attempts
-                               JOIN payment payments ON payments.id=attempts.payment_id
-                               WHERE payments.order_id=orders.id AND attempts.status='SUCCEEDED')
-                           ELSE (SELECT MIN(tenders.created_at) FROM cash_tender tenders
-                                 WHERE tenders.order_id=orders.id) END AS sold_at
-                    FROM commerce_order_item items
-                    JOIN commerce_order orders ON orders.id=items.order_id AND orders.status='PAID'
+                WITH sold_orders AS (
+                    SELECT orders.id
+                    FROM commerce_order orders
+                    JOIN payment payments ON payments.order_id=orders.id
+                    JOIN payment_attempt attempts ON attempts.payment_id=payments.id AND attempts.status='SUCCEEDED'
+                    WHERE orders.status='PAID' AND orders.channel='ONLINE' AND attempts.resolved_at<?
+                    GROUP BY orders.id HAVING MIN(attempts.resolved_at)>=?
+                    UNION ALL
+                    SELECT orders.id
+                    FROM commerce_order orders
+                    JOIN cash_tender tenders ON tenders.order_id=orders.id
+                    WHERE orders.status='PAID' AND orders.channel<>'ONLINE' AND tenders.created_at<?
+                    GROUP BY orders.id HAVING MIN(tenders.created_at)>=?
+                ), sold_items AS (
+                    SELECT items.public_id, items.quantity, items.unit_price_amount, items.variant_public_id
+                    FROM sold_orders JOIN commerce_order_item items ON items.order_id=sold_orders.id
+                ), item_discounts AS (
+                    SELECT adjustments.order_item_public_id, SUM(adjustments.applied_amount) AS amount
+                    FROM commerce_order_item_adjustment adjustments
+                    JOIN sold_items items ON items.public_id=adjustments.order_item_public_id
+                    GROUP BY adjustments.order_item_public_id
+                ), voids AS (
+                    SELECT allocations.component_public_id, SUM(allocations.amount) AS amount
+                    FROM payment_void_allocation allocations
+                    JOIN sold_items items ON items.public_id=allocations.component_public_id
+                    WHERE allocations.component_type='ORDER_ITEM' AND allocations.status='SUCCEEDED'
+                    GROUP BY allocations.component_public_id
+                ), evidence AS (
+                    SELECT variants.product_id, items.quantity, items.unit_price_amount*items.quantity AS gross_amount,
+                           items.unit_price_amount*items.quantity-COALESCE(item_discounts.amount,0) AS paid_amount,
+                           COALESCE(voids.amount,0) AS voided_amount
+                    FROM sold_items items
                     JOIN catalog_product_variant variants ON variants.public_id=items.variant_public_id
+                    LEFT JOIN item_discounts ON item_discounts.order_item_public_id=items.public_id
+                    LEFT JOIN voids ON voids.component_public_id=items.public_id
                 )
                 SELECT products.public_id,
                        SUM(CASE WHEN evidence.voided_amount=0 THEN evidence.quantity ELSE 0 END) AS units,
@@ -207,18 +225,17 @@ public class MerchandisingRecommendationService {
                        MAX(CASE WHEN evidence.voided_amount>0 AND evidence.voided_amount<evidence.paid_amount
                            THEN 1 ELSE 0 END) AS incomplete
                 FROM evidence JOIN catalog_product products ON products.id=evidence.product_id
-                WHERE evidence.sold_at>=? AND evidence.sold_at<?
                 GROUP BY products.public_id
                 """, rs -> {
                     result.put(rs.getObject(1, UUID.class),
                             new SalesRow(rs.getLong(2), rs.getLong(3), rs.getBoolean(4)));
-                }, Timestamp.from(start), Timestamp.from(end));
+                }, to, from, to, from);
         return result;
     }
 
     private Map<UUID, List<PromotionEvidence>> promotions(Instant at) {
         Map<UUID, List<PromotionEvidence>> result = new LinkedHashMap<>();
-        Timestamp now = Timestamp.from(at);
+        LocalDateTime now = LocalDateTime.ofInstant(at, ZoneOffset.UTC);
         jdbc.query("""
                 SELECT scopes.product_public_id,promotions.family_public_id,promotions.public_id,promotions.name,
                        promotions.effect_type,promotions.percentage_value,promotions.fixed_amount,
@@ -235,12 +252,13 @@ public class MerchandisingRecommendationService {
                 """, rs -> {
                     BigDecimal percentage = rs.getBigDecimal(6);
                     BigDecimal fixed = rs.getBigDecimal(7);
-                    Timestamp validTo = rs.getTimestamp(9);
+                    LocalDateTime validFrom = rs.getObject(8, LocalDateTime.class);
+                    LocalDateTime validTo = rs.getObject(9, LocalDateTime.class);
                     PromotionEvidence evidence = new PromotionEvidence(rs.getObject(2, UUID.class),
                             rs.getObject(3, UUID.class), rs.getString(4), rs.getString(5),
                             percentage == null ? null : percentage.doubleValue(),
-                            fixed == null ? null : fixed.longValueExact(), rs.getTimestamp(8).toInstant(),
-                            validTo == null ? null : validTo.toInstant(), PromotionState.valueOf(rs.getString(10)));
+                            fixed == null ? null : fixed.longValueExact(), validFrom.toInstant(ZoneOffset.UTC),
+                            validTo == null ? null : validTo.toInstant(ZoneOffset.UTC), PromotionState.valueOf(rs.getString(10)));
                     result.computeIfAbsent(rs.getObject(1, UUID.class), ignored -> new ArrayList<>()).add(evidence);
                 }, now, now, now);
         result.replaceAll((ignored, values) -> List.copyOf(values));

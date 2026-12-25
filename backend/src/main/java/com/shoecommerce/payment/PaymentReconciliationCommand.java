@@ -78,6 +78,7 @@ class PaymentReconciliationCommand {
                 providerTransactionStatus, providerTransactionNo, providerPaidAt, providerEvidenceHash);
     }
     boolean target(UUID attemptId) { return paymentAttemptPublicId.equals(attemptId); }
+    Instant createdAt() { return createdAt; }
     boolean querying() { return status == Status.QUERYING; }
     boolean providerUnavailable() { return status == Status.PROVIDER_UNAVAILABLE; }
     boolean evidenceRecorded() { return status == Status.EVIDENCE_RECORDED; }

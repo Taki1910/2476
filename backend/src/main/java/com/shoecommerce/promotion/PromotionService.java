@@ -3,9 +3,10 @@ package com.shoecommerce.promotion;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.Normalizer;
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -46,7 +47,7 @@ public class PromotionService {
           FROM promotion p JOIN promotion_family f ON f.public_id=p.family_public_id ORDER BY p.family_public_id,revision_number DESC
           """,(rs,row)->new RuleView(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getInt(3),rs.getString(4),rs.getString(5),
             rs.getString(6),rs.getString(7),decimal(rs,8),number(rs,9),number(rs,10),number(rs,11),number(rs,12),number(rs,13),
-            rs.getInt(14),rs.getTimestamp(15).toInstant(),instant(rs,16),rs.getString(17),rs.getString(18),scopeMap.getOrDefault(rs.getObject(1,UUID.class),Set.of()),rs.getString(19),rs.getString(20),rs.getBoolean(21)));
+            rs.getInt(14),instant(rs,15),instant(rs,16),rs.getString(17),rs.getString(18),scopeMap.getOrDefault(rs.getObject(1,UUID.class),Set.of()),rs.getString(19),rs.getString(20),rs.getBoolean(21)));
     }
 
     @Transactional(readOnly=true)
@@ -92,6 +93,10 @@ public class PromotionService {
         if(search.length()>80)throw new InvalidRequestException("CATALOG_SEARCH_INVALID","Search query must not exceed 80 characters.");
         String filter=search.isEmpty()?"":" WHERE CHARINDEX(?,LOWER(p.name))>0 OR CHARINDEX(?,LOWER(COALESCE(p.category,'')))>0";
         Object[] args=search.isEmpty()?new Object[0]:new Object[]{search,search};
+        return productReferences(filter, args);
+    }
+
+    private List<ProductReference> productReferences(String filter, Object... args) {
         return jdbc.query("""
           SELECT p.public_id,p.name,p.category,
             COALESCE(SUM(CASE WHEN v.lifecycle_status='PUBLISHED' THEN 1 ELSE 0 END),0) published_count,
@@ -151,14 +156,14 @@ public class PromotionService {
     }
 
     private List<ProductReference> productReferences(Set<UUID> ids){
-        if(ids.isEmpty())return List.of();
-        return ids.stream().map(id->jdbc.query("""
-          SELECT p.public_id,p.name,p.category,
-            (SELECT COUNT(*) FROM catalog_product_variant v WHERE v.product_id=p.id AND v.lifecycle_status='PUBLISHED'),
-            (SELECT MIN(price.amount) FROM catalog_product_variant v JOIN pricing_variant_price price ON price.variant_id=v.id AND price.valid_to IS NULL WHERE v.product_id=p.id AND v.lifecycle_status='PUBLISHED'),
-            CASE WHEN EXISTS(SELECT 1 FROM catalog_product_variant v JOIN pricing_variant_price price ON price.variant_id=v.id AND price.valid_to IS NULL JOIN inventory_balance b ON b.variant_id=v.id AND b.on_hand-b.reserved>0 WHERE v.product_id=p.id AND v.lifecycle_status='PUBLISHED') THEN 1 ELSE 0 END
-          FROM catalog_product p WHERE p.public_id=?
-          """,rs->rs.next()?new ProductReference(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3),rs.getInt(4),number(rs,5),rs.getBoolean(6)):null,id)).filter(Objects::nonNull).toList();
+        List<UUID> targetIds = List.copyOf(ids);
+        List<ProductReference> references = new ArrayList<>();
+        for (int start = 0; start < targetIds.size(); start += 1000) {
+            List<UUID> batch = targetIds.subList(start, Math.min(start + 1000, targetIds.size()));
+            String placeholders = String.join(",", java.util.Collections.nCopies(batch.size(), "?"));
+            references.addAll(productReferences(" WHERE p.public_id IN (" + placeholders + ")", batch.toArray()));
+        }
+        return references;
     }
 
     private UsageMetrics usage(UUID familyId){
@@ -216,7 +221,7 @@ public class PromotionService {
         UUID id=UUID.randomUUID(),family=d.familyId()==null?UUID.randomUUID():d.familyId(); Family authority;
         try {
           authority=d.familyId()==null?newFamily(d):lockFamily(family);assertFamilyInput(d,authority);validateVoucher(d,authority);validateRule(d);
-          if(d.familyId()==null){jdbc.update("INSERT INTO promotion_family(public_id,acquisition_mode,normalized_code,is_publicly_discoverable,created_at) VALUES(?,?,?,?,?)",family,authority.mode(),authority.code(),authority.discoverable(),Timestamp.from(clock.instant()));audit.append(actor,"PROMOTION_FAMILY_CREATED","PROMOTION_FAMILY",family,null,null,Map.of("acquisitionMode",authority.mode(),"publiclyDiscoverable",authority.discoverable()));}
+          if(d.familyId()==null){jdbc.update("INSERT INTO promotion_family(public_id,acquisition_mode,normalized_code,is_publicly_discoverable,created_at) VALUES(?,?,?,?,?)",family,authority.mode(),authority.code(),authority.discoverable(),utc(clock.instant()));audit.append(actor,"PROMOTION_FAMILY_CREATED","PROMOTION_FAMILY",family,null,null,Map.of("acquisitionMode",authority.mode(),"publiclyDiscoverable",authority.discoverable()));}
           int expected=jdbc.queryForObject("SELECT COALESCE(MAX(revision_number),0)+1 FROM promotion WITH (UPDLOCK,HOLDLOCK) WHERE family_public_id=?",Integer.class,family);
           int revision=d.revisionNumber()==null?expected:d.revisionNumber();if(revision!=expected)throw new BusinessConflictException("PROMOTION_REVISION_EXISTS","The requested promotion revision is not the next revision.");
           jdbc.update("""
@@ -225,8 +230,8 @@ public class PromotionService {
             created_by_account_public_id,created_at,customer_summary,customer_terms)
           VALUES(?,?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
           """,family,id,revision,d.name().trim(),d.layer(),d.effectType(),d.percentageValue(),d.fixedAmount(),d.minimumSpendAmount(),
-            d.buyQuantity(),d.globalUsageLimit(),d.perCustomerUsageLimit(),d.priority(),Timestamp.from(d.validFrom()),timestamp(d.validTo()),
-            actor.publicId(),Timestamp.from(clock.instant()),trim(d.customerSummary()),trim(d.customerTerms()));
+            d.buyQuantity(),d.globalUsageLimit(),d.perCustomerUsageLimit(),d.priority(),utc(d.validFrom()),utc(d.validTo()),
+            actor.publicId(),utc(clock.instant()),trim(d.customerSummary()),trim(d.customerTerms()));
           replaceScopes(id,d.productIds());
           audit.append(actor,"PROMOTION_REVISION_CREATED","PROMOTION",id,null,null,Map.of("familyId",family,"revision",revision));
         } catch(DuplicateKeyException e){if("CODE".equals(d.acquisitionMode()))throw new BusinessConflictException("PROMOTION_CODE_ALREADY_EXISTS","That promotion code is already in use.");throw new BusinessConflictException("PROMOTION_REVISION_EXISTS","This promotion revision already exists.");}
@@ -239,13 +244,16 @@ public class PromotionService {
         if(d==null)invalid();
         if(!"DRAFT".equals(current.status())) throw new BusinessConflictException("PROMOTION_REVISION_NOT_DRAFT","Only draft promotion revisions can be edited.");
         Family authority=lockFamily(current.familyId());assertFamilyInput(d,authority);validateVoucher(d,authority);validateRule(d);
-        jdbc.update("""
+        int updated = jdbc.update("""
           UPDATE promotion SET name=?,layer=?,effect_type=?,percentage_value=?,fixed_amount=?,minimum_spend_amount=?,buy_quantity=?,
             global_usage_limit=?,per_customer_usage_limit=?,priority=?,valid_from=?,valid_to=?,customer_summary=?,customer_terms=?
             WHERE public_id=? AND status='DRAFT'
           """,d.name().trim(),d.layer(),d.effectType(),d.percentageValue(),d.fixedAmount(),d.minimumSpendAmount(),d.buyQuantity(),
-            d.globalUsageLimit(),d.perCustomerUsageLimit(),d.priority(),Timestamp.from(d.validFrom()),timestamp(d.validTo()),
+            d.globalUsageLimit(),d.perCustomerUsageLimit(),d.priority(),utc(d.validFrom()),utc(d.validTo()),
             d.customerSummary(),d.customerTerms(),id);
+        if (updated != 1) {
+            throw new BusinessConflictException("PROMOTION_REVISION_NOT_DRAFT", "Only draft promotion revisions can be edited.");
+        }
         replaceScopes(id,d.productIds()); return rule(id);
     }
 
@@ -261,8 +269,8 @@ public class PromotionService {
         UUID current=jdbc.query("SELECT public_id FROM promotion WHERE family_public_id=? AND status='PUBLISHED'",rs->rs.next()?rs.getObject(1,UUID.class):null,target.familyId());
         if(!Objects.equals(expectedPublishedRevisionId,current)&&expectedPublishedRevisionId!=null)throw new BusinessConflictException("PROMOTION_PUBLICATION_CONFLICT","The published revision changed. Refresh and try again.");
         Family authority=family(target.familyId());validateRule(target.draft());validateVoucher(target.draft(),authority);Instant now=clock.instant();
-        if(current!=null)jdbc.update("UPDATE promotion SET status='RETIRED',retired_at=? WHERE public_id=? AND status='PUBLISHED'",Timestamp.from(now),current);
-        if(jdbc.update("UPDATE promotion SET status='PUBLISHED',published_at=? WHERE public_id=? AND status='DRAFT'",Timestamp.from(now),id)!=1)throw new BusinessConflictException("PROMOTION_PUBLICATION_CONFLICT","The promotion revision changed. Refresh and try again.");
+        if(current!=null)jdbc.update("UPDATE promotion SET status='RETIRED',retired_at=? WHERE public_id=? AND status='PUBLISHED'",utc(now),current);
+        if(jdbc.update("UPDATE promotion SET status='PUBLISHED',published_at=? WHERE public_id=? AND status='DRAFT'",utc(now),id)!=1)throw new BusinessConflictException("PROMOTION_PUBLICATION_CONFLICT","The promotion revision changed. Refresh and try again.");
         audit.append(actor,current==null?"PROMOTION_PUBLISHED":"PROMOTION_REPLACED","PROMOTION",id,null,null,current==null?Map.of("familyId",target.familyId(),"revision",target.revisionNumber()):Map.of("familyId",target.familyId(),"revision",target.revisionNumber(),"retiredRevisionId",current));
         return rule(id);
     }
@@ -273,7 +281,7 @@ public class PromotionService {
         if(!"PUBLISHED".equals(r.status())||!("RETIRED".equals(state)||"INVALIDATED".equals(state)))
             throw new BusinessConflictException("PROMOTION_TRANSITION","This promotion transition is not allowed.");
         Instant now=clock.instant(); String column="RETIRED".equals(state)?"retired_at":"invalidated_at";
-        jdbc.update("UPDATE promotion SET status=?,"+column+"=? WHERE public_id=? AND status='PUBLISHED'",state,Timestamp.from(now),id);
+        jdbc.update("UPDATE promotion SET status=?,"+column+"=? WHERE public_id=? AND status='PUBLISHED'",state,utc(now),id);
         audit.append(actor,"PROMOTION_"+state,"PROMOTION",id,null,null,Map.of("familyId",r.familyId(),"revision",r.revisionNumber()));
         return rule(id);
     }
@@ -331,7 +339,7 @@ public class PromotionService {
     private Selected resolveAccepted(Adjustment evidence,UUID customer,Instant at) {
         if(!Set.of("CODE","CLAIMABLE").contains(evidence.acquisitionMode()))throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");
         String claimJoin="CLAIMABLE".equals(evidence.acquisitionMode())?" JOIN voucher_claim c WITH (UPDLOCK,HOLDLOCK) ON c.promotion_family_public_id=f.public_id AND c.public_id=? AND c.customer_account_public_id=? AND c.status='CLAIMED'":"";
-        List<Object> args=new ArrayList<>();if("CLAIMABLE".equals(evidence.acquisitionMode())){args.add(evidence.voucherClaimId());args.add(customer);}args.add(evidence.revisionId());args.add(evidence.familyId());args.add(Timestamp.from(at));args.add(Timestamp.from(at));
+        List<Object> args=new ArrayList<>();if("CLAIMABLE".equals(evidence.acquisitionMode())){args.add(evidence.voucherClaimId());args.add(customer);}args.add(evidence.revisionId());args.add(evidence.familyId());args.add(utc(at));args.add(utc(at));
         Selected selected=jdbc.query("SELECT p.id,p.public_id,p.family_public_id,p.revision_number,p.name,p.status,p.layer,p.effect_type,p.percentage_value,p.fixed_amount,p.minimum_spend_amount,p.buy_quantity,p.global_usage_limit,p.per_customer_usage_limit,p.priority FROM promotion_family f JOIN promotion p WITH (UPDLOCK,HOLDLOCK) ON p.family_public_id=f.public_id"+claimJoin+" WHERE f.acquisition_mode=? AND p.public_id=? AND p.family_public_id=? AND p.status IN ('PUBLISHED','RETIRED') AND p.valid_from<=? AND (p.valid_to IS NULL OR p.valid_to>?)",
                 rs->rs.next()?new Selected(candidate(rs),evidence.acquisitionMode(),evidence.maskedCode(),evidence.voucherClaimId()):null,
                 withMode(args,evidence.acquisitionMode()).toArray());
@@ -342,18 +350,26 @@ public class PromotionService {
 
     private void lockFamilies(Instant at,Set<UUID> automatic,UUID selectedFamily){
         Set<UUID> families=new java.util.TreeSet<>();
-        families.addAll(jdbc.queryForList("SELECT DISTINCT family_public_id FROM promotion p JOIN promotion_family f ON f.public_id=p.family_public_id WHERE f.acquisition_mode='AUTOMATIC' AND p.status='PUBLISHED' AND p.valid_from<=? AND (p.valid_to IS NULL OR p.valid_to>?)",UUID.class,Timestamp.from(at),Timestamp.from(at)));
+        families.addAll(jdbc.queryForList("SELECT DISTINCT family_public_id FROM promotion p JOIN promotion_family f ON f.public_id=p.family_public_id WHERE f.acquisition_mode='AUTOMATIC' AND p.status='PUBLISHED' AND p.valid_from<=? AND (p.valid_to IS NULL OR p.valid_to>?)",UUID.class,utc(at),utc(at)));
         if(!automatic.isEmpty())families.addAll(jdbc.queryForList("SELECT family_public_id FROM promotion WHERE public_id IN ("+String.join(",",java.util.Collections.nCopies(automatic.size(),"?"))+")",UUID.class,automatic.toArray()));
         if(selectedFamily!=null)families.add(selectedFamily);
         for(UUID family:families){lockFamily(family);jdbc.queryForList("SELECT public_id FROM promotion WITH (UPDLOCK,HOLDLOCK) WHERE family_public_id=? ORDER BY public_id",UUID.class,family);}
     }
 
-    private Selected resolve(VoucherSelection selection,UUID customer,Instant at,boolean lock){if(selection==null||selection.type()==VoucherSelection.Type.NONE)return null;String hint=lock?" WITH (UPDLOCK,HOLDLOCK)":"";if(selection.type()==VoucherSelection.Type.CODE){String code;try{code=normalizeCode(selection.code());}catch(InvalidRequestException ignored){throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");}Selected found=jdbc.query(("SELECT p.id,p.public_id,p.family_public_id,p.revision_number,p.name,p.status,p.layer,p.effect_type,p.percentage_value,p.fixed_amount,p.minimum_spend_amount,p.buy_quantity,p.global_usage_limit,p.per_customer_usage_limit,p.priority,f.normalized_code FROM promotion_family f JOIN promotion p"+hint+" ON p.family_public_id=f.public_id WHERE f.acquisition_mode='CODE' AND f.normalized_code=? AND p.status='PUBLISHED' AND p.valid_from<=? AND (p.valid_to IS NULL OR p.valid_to>?)"),rs->rs.next()?new Selected(candidate(rs),"CODE",mask(rs.getString(16)),null):null,code,Timestamp.from(at),Timestamp.from(at));if(found==null){if(expiredCode(code,at))throw voucher("VOUCHER_EXPIRED");throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");}return found;}UUID claimId=selection.claimId();if(claimId==null)throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");Selected found=jdbc.query(("SELECT p.id,p.public_id,p.family_public_id,p.revision_number,p.name,p.status,p.layer,p.effect_type,p.percentage_value,p.fixed_amount,p.minimum_spend_amount,p.buy_quantity,p.global_usage_limit,p.per_customer_usage_limit,p.priority,c.public_id FROM voucher_claim c JOIN promotion_family f ON f.public_id=c.promotion_family_public_id JOIN promotion p"+hint+" ON p.family_public_id=f.public_id WHERE c.public_id=? AND c.customer_account_public_id=? AND c.status='CLAIMED' AND f.acquisition_mode='CLAIMABLE' AND f.is_publicly_discoverable=1 AND p.status='PUBLISHED' AND p.valid_from<=? AND (p.valid_to IS NULL OR p.valid_to>?)"),rs->rs.next()?new Selected(candidate(rs),"CLAIMABLE",null,rs.getObject(16,UUID.class)):null,claimId,customer,Timestamp.from(at),Timestamp.from(at));if(found==null){if(expiredClaim(claimId,customer,at))throw voucher("VOUCHER_EXPIRED");throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");}return found;}
-    private Candidate candidate(java.sql.ResultSet rs)throws java.sql.SQLException{UUID id=rs.getObject(2,UUID.class);return new Candidate(rs.getLong(1),id,rs.getObject(3,UUID.class),rs.getInt(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),decimal(rs,9),number(rs,10),number(rs,11),number(rs,12),number(rs,13),number(rs,14),rs.getInt(15),scopes(id));}
+    private Selected resolve(VoucherSelection selection,UUID customer,Instant at,boolean lock){if(selection==null||selection.type()==VoucherSelection.Type.NONE)return null;String hint=lock?" WITH (UPDLOCK,HOLDLOCK)":"";if(selection.type()==VoucherSelection.Type.CODE){String code;try{code=normalizeCode(selection.code());}catch(InvalidRequestException ignored){throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");}Selected found=jdbc.query(("SELECT p.id,p.public_id,p.family_public_id,p.revision_number,p.name,p.status,p.layer,p.effect_type,p.percentage_value,p.fixed_amount,p.minimum_spend_amount,p.buy_quantity,p.global_usage_limit,p.per_customer_usage_limit,p.priority,f.normalized_code FROM promotion_family f JOIN promotion p"+hint+" ON p.family_public_id=f.public_id WHERE f.acquisition_mode='CODE' AND f.normalized_code=? AND p.status='PUBLISHED' AND p.valid_from<=? AND (p.valid_to IS NULL OR p.valid_to>?)"),rs->rs.next()?new Selected(candidate(rs),"CODE",mask(rs.getString(16)),null):null,code,utc(at),utc(at));if(found==null){if(expiredCode(code,at))throw voucher("VOUCHER_EXPIRED");throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");}return found;}UUID claimId=selection.claimId();if(claimId==null)throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");Selected found=jdbc.query(("SELECT p.id,p.public_id,p.family_public_id,p.revision_number,p.name,p.status,p.layer,p.effect_type,p.percentage_value,p.fixed_amount,p.minimum_spend_amount,p.buy_quantity,p.global_usage_limit,p.per_customer_usage_limit,p.priority,c.public_id FROM voucher_claim c JOIN promotion_family f ON f.public_id=c.promotion_family_public_id JOIN promotion p"+hint+" ON p.family_public_id=f.public_id WHERE c.public_id=? AND c.customer_account_public_id=? AND c.status='CLAIMED' AND f.acquisition_mode='CLAIMABLE' AND f.is_publicly_discoverable=1 AND p.status='PUBLISHED' AND p.valid_from<=? AND (p.valid_to IS NULL OR p.valid_to>?)"),rs->rs.next()?new Selected(candidate(rs),"CLAIMABLE",null,rs.getObject(16,UUID.class)):null,claimId,customer,utc(at),utc(at));if(found==null){if(expiredClaim(claimId,customer,at))throw voucher("VOUCHER_EXPIRED");throw voucher("VOUCHER_NOT_FOUND_OR_UNAVAILABLE");}return found;}
+    private Candidate candidate(java.sql.ResultSet rs)throws java.sql.SQLException {
+        return candidate(rs, scopes(rs.getObject(2, UUID.class)));
+    }
+
+    private Candidate candidate(java.sql.ResultSet rs, Set<UUID> products) throws java.sql.SQLException {
+        return new Candidate(rs.getLong(1), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
+                rs.getInt(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), decimal(rs,9),
+                number(rs,10), number(rs,11), number(rs,12), number(rs,13), number(rs,14), rs.getInt(15), products);
+    }
     private boolean familyUsed(UUID family,UUID customer){return familyUsed(family,customer,false);}
     private boolean familyUsed(UUID family,UUID customer,boolean lock){String hint=lock?" WITH (UPDLOCK,HOLDLOCK)":"";return Boolean.TRUE.equals(jdbc.queryForObject("SELECT CASE WHEN EXISTS(SELECT 1 FROM promotion_redemption r"+hint+" JOIN promotion p ON p.public_id=r.promotion_revision_public_id WHERE p.family_public_id=? AND r.customer_account_public_id=? AND r.status IN ('RESERVED','REDEEMED')) THEN 1 ELSE 0 END",Boolean.class,family,customer));}
-    private boolean expiredCode(String code,Instant at){return jdbc.queryForObject("SELECT COUNT(*) FROM promotion_family f JOIN promotion p ON p.family_public_id=f.public_id WHERE f.acquisition_mode='CODE' AND f.is_publicly_discoverable=1 AND f.normalized_code=? AND p.status='PUBLISHED' AND p.valid_to<=?",Integer.class,code,Timestamp.from(at))>0;}
-    private boolean expiredClaim(UUID claim,UUID customer,Instant at){return jdbc.queryForObject("SELECT COUNT(*) FROM voucher_claim c JOIN promotion_family f ON f.public_id=c.promotion_family_public_id JOIN promotion p ON p.family_public_id=f.public_id WHERE c.public_id=? AND c.customer_account_public_id=? AND c.status='CLAIMED' AND f.acquisition_mode='CLAIMABLE' AND p.status='PUBLISHED' AND p.valid_to<=?",Integer.class,claim,customer,Timestamp.from(at))>0;}
+    private boolean expiredCode(String code,Instant at){return jdbc.queryForObject("SELECT COUNT(*) FROM promotion_family f JOIN promotion p ON p.family_public_id=f.public_id WHERE f.acquisition_mode='CODE' AND f.is_publicly_discoverable=1 AND f.normalized_code=? AND p.status='PUBLISHED' AND p.valid_to<=?",Integer.class,code,utc(at))>0;}
+    private boolean expiredClaim(UUID claim,UUID customer,Instant at){return jdbc.queryForObject("SELECT COUNT(*) FROM voucher_claim c JOIN promotion_family f ON f.public_id=c.promotion_family_public_id JOIN promotion p ON p.family_public_id=f.public_id WHERE c.public_id=? AND c.customer_account_public_id=? AND c.status='CLAIMED' AND f.acquisition_mode='CLAIMABLE' AND p.status='PUBLISHED' AND p.valid_to<=?",Integer.class,claim,customer,utc(at))>0;}
     private static InvalidRequestException voucher(String code){return new InvalidRequestException(code,"The selected voucher is not available for this order.");}
     static String mask(String code){if(code.length()<=4)return "•".repeat(code.length()-1)+code.substring(code.length()-1);return code.substring(0,2)+"•".repeat(code.length()-4)+code.substring(code.length()-2);}
 
@@ -361,12 +377,27 @@ public class PromotionService {
         String hint=lock?" WITH (UPDLOCK,HOLDLOCK)":"";
         return jdbc.query("""
           SELECT p.id,p.public_id,p.family_public_id,p.revision_number,p.name,p.status,p.layer,p.effect_type,p.percentage_value,p.fixed_amount,
-            p.minimum_spend_amount,p.buy_quantity,p.global_usage_limit,p.per_customer_usage_limit,p.priority
+            p.minimum_spend_amount,p.buy_quantity,p.global_usage_limit,p.per_customer_usage_limit,p.priority,
+            scope.product_public_id
           FROM promotion p%s JOIN promotion_family f ON f.public_id=p.family_public_id
+          LEFT JOIN promotion_product_scope scope ON scope.promotion_id=p.id
           WHERE f.acquisition_mode='AUTOMATIC' AND p.status IN ('PUBLISHED','RETIRED') AND p.valid_from<=? AND (p.valid_to IS NULL OR p.valid_to>?)
-          ORDER BY p.priority DESC,p.public_id ASC
-          """.formatted(hint),(rs,row)->{UUID id=rs.getObject(2,UUID.class);return new Candidate(rs.getLong(1),id,rs.getObject(3,UUID.class),rs.getInt(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),decimal(rs,9),number(rs,10),number(rs,11),number(rs,12),number(rs,13),number(rs,14),rs.getInt(15),scopes(id));},Timestamp.from(at),Timestamp.from(at)).stream()
-          .filter(c->"PUBLISHED".equals(c.status())||accepted.contains(c.id())).toList();
+          ORDER BY p.priority DESC,p.public_id ASC,scope.product_public_id
+          """.formatted(hint), rs -> {
+            Map<UUID, Candidate> byId = new LinkedHashMap<>();
+            while (rs.next()) {
+                UUID revision = rs.getObject(2, UUID.class);
+                if (!"PUBLISHED".equals(rs.getString(6)) && !accepted.contains(revision)) continue;
+                Candidate rule = byId.get(revision);
+                if (rule == null) {
+                    rule = candidate(rs, new LinkedHashSet<>());
+                    byId.put(revision, rule);
+                }
+                UUID product = rs.getObject(16, UUID.class);
+                if (product != null) rule.products().add(product);
+            }
+            return List.copyOf(byId.values());
+        }, utc(at), utc(at));
     }
 
     private boolean eligible(Candidate c,List<Line> lines,UUID customer){return eligible(c,lines,customer,false);}
@@ -412,19 +443,109 @@ public class PromotionService {
       FROM pricing_cart_quote_adjustment WHERE quote_public_id=? ORDER BY layer,variant_public_id
       """,(rs,row)->adjustment(rs),quoteId);}
     @Transactional(readOnly=true)
-    public List<OrderAdjustment> orderAdjustments(UUID orderId){return jdbc.query("""
+    public List<OrderAdjustment> orderAdjustments(UUID orderId){
+        List<OrderAdjustment> combined=new ArrayList<>(itemAdjustmentsByOrders(List.of(orderId)).getOrDefault(orderId,List.of()));
+        combined.addAll(jdbc.query("""
       SELECT a.promotion_family_public_id,a.promotion_revision_public_id,a.revision_number,a.name_snapshot,a.effect_type,a.layer,
         a.qualifying_base_amount,a.percentage_value,a.fixed_amount,a.applied_amount,a.applied_at,a.acquisition_mode,
         a.masked_code_snapshot,a.voucher_claim_public_id
       FROM commerce_order_adjustment a WHERE a.order_public_id=? ORDER BY a.layer
       """,(rs,row)->new OrderAdjustment(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getInt(3),rs.getString(4),
-        rs.getString(5),rs.getString(6),rs.getLong(7),decimal(rs,8),number(rs,9),rs.getLong(10),rs.getTimestamp(11).toInstant(),
+        rs.getString(5),rs.getString(6),rs.getLong(7),decimal(rs,8),number(rs,9),rs.getLong(10),instant(rs,11),
         rs.getString(12),rs.getString(13),rs.getObject(14,UUID.class),jdbc.query("""
           SELECT i.variant_public_id,a.layer,a.applied_amount FROM commerce_order_item_adjustment a
           JOIN commerce_order_item i ON i.public_id=a.order_item_public_id
           WHERE a.parent_order_adjustment_public_id=(SELECT public_id FROM commerce_order_adjustment WHERE order_public_id=? AND promotion_revision_public_id=?)
           ORDER BY i.variant_public_id
-          """,(ar,n)->new OrderAllocation(ar.getObject(1,UUID.class),ar.getString(2),ar.getLong(3)),orderId,rs.getObject(2,UUID.class))),orderId);}
+          """,(ar,n)->new OrderAllocation(ar.getObject(1,UUID.class),ar.getString(2),ar.getLong(3)),orderId,rs.getObject(2,UUID.class))),orderId));
+        return List.copyOf(combined);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<UUID,List<OrderAdjustment>> orderAdjustmentsByOrders(Collection<UUID> orderIds){
+        if(orderIds==null||orderIds.isEmpty())return Map.of();
+        List<UUID> distinctIds=orderIds.stream().distinct().toList();
+        Map<UUID,List<OrderAdjustment>> byOrder=new LinkedHashMap<>();
+        itemAdjustmentsByOrders(distinctIds).forEach((id,list)->byOrder.computeIfAbsent(id,ignored->new ArrayList<>()).addAll(list));
+        String placeholders=distinctIds.stream().map(ignored->"?").collect(Collectors.joining(","));
+        record AdjustmentRow(UUID adjustmentId,UUID orderId,UUID familyId,UUID revisionId,int revision,String name,
+                String effectType,String layer,long qualifyingBase,BigDecimal percentage,Long fixedAmount,
+                long amount,Instant appliedAt,String acquisitionMode,String maskedCode,UUID claimId){}
+        List<AdjustmentRow> rows=jdbc.query("""
+          SELECT a.public_id,a.order_public_id,a.promotion_family_public_id,a.promotion_revision_public_id,a.revision_number,
+            a.name_snapshot,a.effect_type,a.layer,a.qualifying_base_amount,a.percentage_value,a.fixed_amount,a.applied_amount,
+            a.applied_at,a.acquisition_mode,a.masked_code_snapshot,a.voucher_claim_public_id
+          FROM commerce_order_adjustment a WHERE a.order_public_id IN (%s) ORDER BY a.order_public_id,a.layer
+          """.formatted(placeholders),(rs,row)->new AdjustmentRow(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),
+                rs.getObject(3,UUID.class),rs.getObject(4,UUID.class),rs.getInt(5),rs.getString(6),rs.getString(7),
+                rs.getString(8),rs.getLong(9),decimal(rs,10),number(rs,11),rs.getLong(12),
+                instant(rs,13),rs.getString(14),rs.getString(15),rs.getObject(16,UUID.class)),
+                distinctIds.toArray());
+        if(!rows.isEmpty()){
+            List<UUID> adjustmentIds=rows.stream().map(AdjustmentRow::adjustmentId).distinct().toList();
+            String adjPlaceholders=adjustmentIds.stream().map(ignored->"?").collect(Collectors.joining(","));
+            Map<UUID,List<OrderAllocation>> allocationsByParent=new HashMap<>();
+            jdbc.query("""
+              SELECT a.parent_order_adjustment_public_id,i.variant_public_id,a.layer,a.applied_amount
+              FROM commerce_order_item_adjustment a
+              JOIN commerce_order_item i ON i.public_id=a.order_item_public_id
+              WHERE a.parent_order_adjustment_public_id IN (%s) ORDER BY i.variant_public_id
+              """.formatted(adjPlaceholders),rs->{
+                allocationsByParent.computeIfAbsent(rs.getObject(1,UUID.class),ignored->new ArrayList<>())
+                    .add(new OrderAllocation(rs.getObject(2,UUID.class),rs.getString(3),rs.getLong(4)));
+              },adjustmentIds.toArray());
+            for(AdjustmentRow r:rows){
+                List<OrderAllocation> allocations=List.copyOf(allocationsByParent.getOrDefault(r.adjustmentId(),List.of()));
+                byOrder.computeIfAbsent(r.orderId(),ignored->new ArrayList<>())
+                    .add(new OrderAdjustment(r.familyId(),r.revisionId(),r.revision(),r.name(),r.effectType(),r.layer(),
+                        r.qualifyingBase(),r.percentage(),r.fixedAmount(),r.amount(),r.appliedAt(),r.acquisitionMode(),
+                        r.maskedCode(),r.claimId(),allocations));
+            }
+        }
+        return byOrder.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,e->List.copyOf(e.getValue()),
+                (a,b)->a,LinkedHashMap::new));
+    }
+
+    private Map<UUID,List<OrderAdjustment>> itemAdjustmentsByOrders(List<UUID> orderIds){
+        if(orderIds.isEmpty())return Map.of();
+        String placeholders=orderIds.stream().map(ignored->"?").collect(Collectors.joining(","));
+        record ItemAdjustmentRow(UUID orderId,UUID familyId,UUID revisionId,int revision,String name,
+                String effectType,String layer,long qualifyingBase,BigDecimal percentage,Long fixedAmount,
+                long amount,Instant appliedAt,UUID variantId){}
+        List<ItemAdjustmentRow> rows=jdbc.query("""
+          SELECT o.public_id,a.promotion_family_public_id,a.promotion_revision_public_id,a.revision_number,
+            a.name_snapshot,a.effect_type,a.layer,a.qualifying_base_amount,a.percentage_value,a.fixed_amount,
+            a.applied_amount,a.applied_at,i.variant_public_id
+          FROM commerce_order_item_adjustment a
+          JOIN commerce_order_item i ON i.public_id=a.order_item_public_id
+          JOIN commerce_order o ON o.id=i.order_id
+          WHERE o.public_id IN (%s) AND a.layer='ITEM' AND a.parent_order_adjustment_public_id IS NULL
+          ORDER BY o.public_id,a.priority DESC,a.promotion_revision_public_id,i.variant_public_id
+          """.formatted(placeholders),(rs,row)->new ItemAdjustmentRow(
+                rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getObject(3,UUID.class),
+                rs.getInt(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getLong(8),
+                decimal(rs,9),number(rs,10),rs.getLong(11),instant(rs,12),rs.getObject(13,UUID.class)),
+                orderIds.toArray());
+        if(rows.isEmpty())return Map.of();
+        record GroupKey(UUID orderId,UUID revisionId){}
+        Map<GroupKey,List<ItemAdjustmentRow>> grouped=new LinkedHashMap<>();
+        for(ItemAdjustmentRow r:rows){
+            grouped.computeIfAbsent(new GroupKey(r.orderId(),r.revisionId()),ignored->new ArrayList<>()).add(r);
+        }
+        Map<UUID,List<OrderAdjustment>> byOrder=new LinkedHashMap<>();
+        for(List<ItemAdjustmentRow> group:grouped.values()){
+            ItemAdjustmentRow first=group.getFirst();
+            long base=group.stream().mapToLong(ItemAdjustmentRow::qualifyingBase).sum();
+            long total=group.stream().mapToLong(ItemAdjustmentRow::amount).sum();
+            List<OrderAllocation> allocations=group.stream()
+                    .map(r->new OrderAllocation(r.variantId(),r.layer(),r.amount())).toList();
+            byOrder.computeIfAbsent(first.orderId(),ignored->new ArrayList<>())
+                    .add(new OrderAdjustment(first.familyId(),first.revisionId(),first.revision(),first.name(),
+                            first.effectType(),first.layer(),base,first.percentage(),first.fixedAmount(),
+                            total,first.appliedAt(),"AUTOMATIC",null,null,allocations));
+        }
+        return byOrder;
+    }
     @Transactional(readOnly=true)
     public String quoteVoucherFingerprint(UUID customer,UUID quoteId){
         Integer owned=jdbc.queryForObject("SELECT COUNT(*) FROM pricing_cart_quote q JOIN iam_user_account a ON a.id=q.owner_account_id WHERE q.public_id=? AND a.public_id=?",Integer.class,quoteId,customer);
@@ -446,27 +567,27 @@ public class PromotionService {
             jdbc.update("""
               INSERT INTO promotion_redemption(public_id,promotion_revision_public_id,order_public_id,customer_account_public_id,status,hold_expires_at,reserved_at)
               VALUES(?,?,?,?, 'RESERVED',?,?)
-              """,UUID.randomUUID(),revision,orderId,customer,Timestamp.from(holdUntil),Timestamp.from(clock.instant()));
+              """,UUID.randomUUID(),revision,orderId,customer,utc(holdUntil),utc(clock.instant()));
         }
     }
     private static String allocationLayer(Adjustment parent){return "VOUCHER_SELECTED".equals(parent.layer())?"VOUCHER_ALLOCATION":"ORDER_ALLOCATION";}
     public void lockUsage(UUID orderId){jdbc.queryForList("SELECT id FROM promotion_redemption WITH (UPDLOCK,HOLDLOCK) WHERE order_public_id=?",Long.class,orderId);}
-    public void redeem(UUID orderId,Instant at){jdbc.update("UPDATE promotion_redemption SET status='REDEEMED',redeemed_at=? WHERE order_public_id=? AND status='RESERVED'",Timestamp.from(at),orderId);}
-    public void release(UUID orderId,Instant at){jdbc.update("UPDATE promotion_redemption SET status='RELEASED',released_at=? WHERE order_public_id=? AND status='RESERVED'",Timestamp.from(at),orderId);}
+    public void redeem(UUID orderId,Instant at){jdbc.update("UPDATE promotion_redemption SET status='REDEEMED',redeemed_at=? WHERE order_public_id=? AND status='RESERVED'",utc(at),orderId);}
+    public void release(UUID orderId,Instant at){jdbc.update("UPDATE promotion_redemption SET status='RELEASED',released_at=? WHERE order_public_id=? AND status='RESERVED'",utc(at),orderId);}
 
     private void insertAdjustment(String table,String ownerColumn,String variantColumn,UUID owner,UUID variant,Adjustment a){
         String columns=variantColumn==null?"":" ,"+variantColumn; String marker=variantColumn==null?"":" ,?";
-        List<Object> args=new ArrayList<>(List.of(a.adjustmentId(),owner));if(variantColumn!=null)args.add(variant);args.addAll(Arrays.asList(a.familyId(),a.revisionId(),a.revision(),a.name(),a.type(),a.layer(),a.base(),a.percentage(),a.fixed(),a.amount(),a.priority(),a.qualifyingQuantity(),a.buyQuantity(),Timestamp.from(a.appliedAt()),a.acquisitionMode(),a.maskedCode(),a.voucherClaimId()));
+        List<Object> args=new ArrayList<>(List.of(a.adjustmentId(),owner));if(variantColumn!=null)args.add(variant);args.addAll(Arrays.asList(a.familyId(),a.revisionId(),a.revision(),a.name(),a.type(),a.layer(),a.base(),a.percentage(),a.fixed(),a.amount(),a.priority(),a.qualifyingQuantity(),a.buyQuantity(),utc(a.appliedAt()),a.acquisitionMode(),a.maskedCode(),a.voucherClaimId()));
         jdbc.update("INSERT INTO "+table+"(public_id,"+ownerColumn+columns+",promotion_family_public_id,promotion_revision_public_id,revision_number,name_snapshot,effect_type,layer,qualifying_base_amount,percentage_value,fixed_amount,applied_amount,priority,qualifying_quantity,buy_quantity,applied_at,acquisition_mode,masked_code_snapshot,voucher_claim_public_id) VALUES(?,?"+marker+",?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",args.toArray());
     }
     private void insertItem(UUID item,UUID parent,Adjustment a,String layer,long amount){jdbc.update("""
       INSERT INTO commerce_order_item_adjustment(public_id,order_item_public_id,parent_order_adjustment_public_id,promotion_family_public_id,
         promotion_revision_public_id,revision_number,name_snapshot,effect_type,layer,qualifying_base_amount,percentage_value,fixed_amount,
         applied_amount,priority,qualifying_quantity,buy_quantity,applied_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      """,UUID.randomUUID(),item,parent,a.familyId(),a.revisionId(),a.revision(),a.name(),a.type(),layer,a.base(),a.percentage(),a.fixed(),amount,a.priority(),a.qualifyingQuantity(),a.buyQuantity(),Timestamp.from(a.appliedAt()));}
-    private Adjustment adjustment(java.sql.ResultSet rs)throws java.sql.SQLException{return new Adjustment(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getObject(3,UUID.class),rs.getInt(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getLong(8),decimal(rs,9),number(rs,10),rs.getLong(11),rs.getInt(12),number(rs,13),number(rs,14),rs.getTimestamp(15).toInstant(),rs.getObject(16,UUID.class),rs.getString(17),rs.getString(18),rs.getObject(19,UUID.class));}
+      """,UUID.randomUUID(),item,parent,a.familyId(),a.revisionId(),a.revision(),a.name(),a.type(),layer,a.base(),a.percentage(),a.fixed(),amount,a.priority(),a.qualifyingQuantity(),a.buyQuantity(),utc(a.appliedAt()));}
+    private Adjustment adjustment(java.sql.ResultSet rs)throws java.sql.SQLException{return new Adjustment(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getObject(3,UUID.class),rs.getInt(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getLong(8),decimal(rs,9),number(rs,10),rs.getLong(11),rs.getInt(12),number(rs,13),number(rs,14),instant(rs,15),rs.getObject(16,UUID.class),rs.getString(17),rs.getString(18),rs.getObject(19,UUID.class));}
     private RuleView rule(UUID id){return rulesRaw(id).stream().findFirst().orElseThrow(()->new IllegalArgumentException("Promotion not found"));}
-    private List<RuleView> rulesRaw(UUID id){return jdbc.query("SELECT p.public_id,p.family_public_id,revision_number,name,status,layer,effect_type,percentage_value,fixed_amount,minimum_spend_amount,buy_quantity,global_usage_limit,per_customer_usage_limit,priority,valid_from,valid_to,customer_summary,customer_terms,f.acquisition_mode,f.normalized_code,f.is_publicly_discoverable FROM promotion p JOIN promotion_family f ON f.public_id=p.family_public_id WHERE p.public_id=?",(rs,row)->new RuleView(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getInt(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),decimal(rs,8),number(rs,9),number(rs,10),number(rs,11),number(rs,12),number(rs,13),rs.getInt(14),rs.getTimestamp(15).toInstant(),instant(rs,16),rs.getString(17),rs.getString(18),scopes(id),rs.getString(19),rs.getString(20),rs.getBoolean(21)),id);}
+    private List<RuleView> rulesRaw(UUID id){return jdbc.query("SELECT p.public_id,p.family_public_id,revision_number,name,status,layer,effect_type,percentage_value,fixed_amount,minimum_spend_amount,buy_quantity,global_usage_limit,per_customer_usage_limit,priority,valid_from,valid_to,customer_summary,customer_terms,f.acquisition_mode,f.normalized_code,f.is_publicly_discoverable FROM promotion p JOIN promotion_family f ON f.public_id=p.family_public_id WHERE p.public_id=?",(rs,row)->new RuleView(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getInt(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),decimal(rs,8),number(rs,9),number(rs,10),number(rs,11),number(rs,12),number(rs,13),rs.getInt(14),instant(rs,15),instant(rs,16),rs.getString(17),rs.getString(18),scopes(id),rs.getString(19),rs.getString(20),rs.getBoolean(21)),id);}
     private Set<UUID> scopes(UUID id){return new LinkedHashSet<>(jdbc.queryForList("SELECT product_public_id FROM promotion_product_scope WHERE promotion_id=(SELECT id FROM promotion WHERE public_id=?) ORDER BY product_public_id",UUID.class,id));}
     private void replaceScopes(UUID id,Set<UUID> products){jdbc.update("DELETE FROM promotion_product_scope WHERE promotion_id=(SELECT id FROM promotion WHERE public_id=?)",id);for(UUID product:products)jdbc.update("INSERT INTO promotion_product_scope(promotion_id,product_public_id) SELECT id,? FROM promotion WHERE public_id=?",product,id);}
     private void validateRule(Draft d){
@@ -514,7 +635,7 @@ public class PromotionService {
     }
     private static String trim(String value){return value==null?null:value.trim();}
     private static void invalid(){throw new InvalidRequestException("INVALID_PROMOTION","Promotion configuration is invalid.");}
-    private static Timestamp timestamp(Instant value){return value==null?null:Timestamp.from(value);} private static Instant instant(java.sql.ResultSet rs,int i)throws java.sql.SQLException{return rs.getTimestamp(i)==null?null:rs.getTimestamp(i).toInstant();}
+    private static LocalDateTime utc(Instant value){return value==null?null:LocalDateTime.ofInstant(value,ZoneOffset.UTC);} private static Instant instant(java.sql.ResultSet rs,int i)throws java.sql.SQLException{LocalDateTime value=rs.getObject(i,LocalDateTime.class);return value==null?null:value.toInstant(ZoneOffset.UTC);}
     private static Long number(java.sql.ResultSet rs,int i)throws java.sql.SQLException{long value=rs.getLong(i);return rs.wasNull()?null:value;}private static BigDecimal decimal(java.sql.ResultSet rs,int i)throws java.sql.SQLException{return rs.getBigDecimal(i);}
 
     public record Line(UUID variantId,UUID productId,long quantity,long unitPrice){}

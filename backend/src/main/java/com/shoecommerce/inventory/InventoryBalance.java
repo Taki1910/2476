@@ -27,6 +27,8 @@ public class InventoryBalance {
         onHand = Math.addExact(onHand, quantity);
         updatedAt = now;
     }
+    public ProductVariant variant() { return variant; }
+    public Location location() { return location; }
     public long onHand() { return onHand; }
     public long reserved() { return reserved; }
     public long available() { return onHand - reserved; }

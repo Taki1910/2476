@@ -2,7 +2,10 @@ package com.shoecommerce.pos;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -14,7 +17,9 @@ import java.util.stream.Collectors;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.branch.Branch;
@@ -60,12 +65,16 @@ public class PosService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
+    private final TransactionTemplate transactions;
+
     public PosService(PosRegisterRepository registers, CashierShiftRepository shifts,
             PosCashSaleRepository sales, CashTenderRepository tenders, ProductVariantRepository variants,
             PriceQuoteService pricing, InventoryBalanceRepository balances, CustomerOrderRepository orders,
             PickupFulfillmentRepository fulfillments, StockMovementRepository movements,
             BranchRepository branches, UserAccountRepository accounts, AuthorizationPolicy authorization,
-            AuditWriter audit, CheckoutHoldExpiryService checkoutExpiry, JdbcTemplate jdbc, Clock clock) {
+            AuditWriter audit, CheckoutHoldExpiryService checkoutExpiry, JdbcTemplate jdbc, Clock clock,
+            PlatformTransactionManager transactionManager) {
+        this.transactions = new TransactionTemplate(transactionManager);
         this.registers = registers; this.shifts = shifts; this.sales = sales; this.tenders = tenders;
         this.variants = variants; this.pricing = pricing; this.balances = balances; this.orders = orders;
         this.fulfillments = fulfillments; this.movements = movements; this.branches = branches;
@@ -123,41 +132,33 @@ public class PosService {
                 .orElse(null);
     }
 
-    @Transactional
     public VariantView lookup(SessionPrincipal actor, UUID shiftId, String sku) {
         authorization.requirePermission(actor, PermissionCode.POS_SELL);
-        CashierShift shift = ownedShift(actor, shiftId);
-        requireOpen(shift);
+        transactions.executeWithoutResult(status -> requireOpen(ownedShift(actor, shiftId)));
         String normalized = sku == null ? "" : sku.trim().toUpperCase(Locale.ROOT);
         if (normalized.isEmpty() || normalized.length() > 64) {
             throw new InvalidRequestException("INVALID_SKU", "SKU must contain 1 to 64 characters.");
         }
         ProductVariant variant = variants.findBySku(normalized)
                 .orElseThrow(() -> new ResourceNotFoundException("POS_SKU_NOT_FOUND", "SKU not found."));
-        checkoutExpiry.expireForVariant(variant.publicId());
-        return candidate(shift, variant.publicId());
+        return candidatesAfterExpiry(actor, shiftId, List.of(variant.publicId())).getFirst();
     }
 
-    @Transactional
     public VariantView lookupBarcode(SessionPrincipal actor, UUID shiftId, String barcode) {
         authorization.requirePermission(actor, PermissionCode.POS_SELL);
-        CashierShift shift = ownedShift(actor, shiftId);
-        requireOpen(shift);
+        transactions.executeWithoutResult(status -> requireOpen(ownedShift(actor, shiftId)));
         String normalized = barcode == null ? "" : barcode.trim();
         if (normalized.isEmpty() || normalized.length() > 128) {
             throw new InvalidRequestException("INVALID_BARCODE", "Barcode must contain 1 to 128 characters.");
         }
         ProductVariant variant = variants.findByBarcode(normalized)
                 .orElseThrow(() -> new ResourceNotFoundException("POS_BARCODE_NOT_FOUND", "Barcode not found."));
-        checkoutExpiry.expireForVariant(variant.publicId());
-        return candidate(shift, variant.publicId());
+        return candidatesAfterExpiry(actor, shiftId, List.of(variant.publicId())).getFirst();
     }
 
-    @Transactional
     public List<VariantView> search(SessionPrincipal actor, UUID shiftId, String query) {
         authorization.requirePermission(actor, PermissionCode.POS_SELL);
-        CashierShift shift = ownedShift(actor, shiftId);
-        requireOpen(shift);
+        transactions.executeWithoutResult(status -> requireOpen(ownedShift(actor, shiftId)));
         String search = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         if (search.isEmpty() || search.length() > 80) {
             throw new InvalidRequestException("INVALID_POS_SEARCH", "Search must contain 1 to 80 characters.");
@@ -181,34 +182,42 @@ public class PosService {
                          CASE WHEN CHARINDEX(?, LOWER(products.name)) > 0 THEN 0 ELSE 1 END,
                          products.name,variants.color,variants.normalized_size,variants.sku
                 """.formatted(termFilter), (row, index) -> row.getObject(1, UUID.class), parameters.toArray());
-        ids.forEach(checkoutExpiry::expireForVariant);
-        return ids.stream().map(id -> candidate(shift, id)).toList();
+        return candidatesAfterExpiry(actor, shiftId, ids);
     }
 
-    @Transactional
+    private List<VariantView> candidatesAfterExpiry(SessionPrincipal actor, UUID shiftId, List<UUID> variantIds) {
+        checkoutExpiry.expireForVariants(variantIds);
+        return transactions.execute(status -> {
+            CashierShift shift = ownedShift(actor, shiftId);
+            requireOpen(shift);
+            return candidates(shift, variantIds);
+        });
+    }
+
     public SaleResult sell(SessionPrincipal actor, UUID shiftId, UUID variantId, String idempotencyKey) {
         return sell(actor, shiftId, variantId, null, idempotencyKey);
     }
 
-    @Transactional
     public SaleResult sell(SessionPrincipal actor, UUID shiftId, UUID variantId, UUID expectedPriceVersionId,
             String idempotencyKey) {
         authorization.requirePermission(actor, PermissionCode.POS_SELL);
         String key = validateKey(idempotencyKey);
+        SaleResult replay = transactions.execute(status -> replaySale(ownedShift(actor, shiftId), variantId, key));
+        if (replay != null) return replay;
+        if (variantId != null) checkoutExpiry.expireForVariant(variantId);
+        return transactions.execute(status -> recordSale(actor, shiftId, variantId, expectedPriceVersionId, key));
+    }
+
+    private SaleResult recordSale(SessionPrincipal actor, UUID shiftId, UUID variantId, UUID expectedPriceVersionId,
+            String key) {
         CashierShift shift = ownedLockedShift(actor, shiftId);
-        PosCashSale replay = sales.findByShiftAndIdempotencyKey(shift, key).orElse(null);
-        if (replay != null) {
-            if (!replay.variantId().equals(variantId)) {
-                throw new BusinessConflictException("IDEMPOTENCY_KEY_CONFLICT", "This sale key belongs to a different request.");
-            }
-            return new SaleResult(receipt(replay), false);
-        }
+        SaleResult replay = replaySale(shift, variantId, key);
+        if (replay != null) return replay;
         requireOpen(shift);
         if (variantId == null) throw new InvalidRequestException("INVALID_POS_SALE", "A ProductVariant is required.");
 
         ProductVariant variant = variants.findLockedByPublicId(variantId)
                 .orElseThrow(() -> new ResourceNotFoundException("POS_VARIANT_NOT_FOUND", "Sellable variant not found."));
-        checkoutExpiry.expireForVariant(variant.publicId());
         if ("RETIRED".equals(variant.status())) {
             throw new BusinessConflictException("POS_VARIANT_RETIRED",
                     "This variant has been retired.", variant.publicId());
@@ -260,6 +269,15 @@ public class PosService {
         audit.append(actor, "POS_CASH_TENDER_ACCEPTED", "CASH_TENDER", tender.publicId(), branch.id(), location.id(), facts);
         audit.append(actor, "POS_HANDOVER", "PICKUP_FULFILLMENT", order.publicId(), branch.id(), location.id(), facts);
         return new SaleResult(receipt(sale), true);
+    }
+
+    private SaleResult replaySale(CashierShift shift, UUID variantId, String key) {
+        PosCashSale replay = sales.findByShiftAndIdempotencyKey(shift, key).orElse(null);
+        if (replay == null) return null;
+        if (!replay.variantId().equals(variantId)) {
+            throw new BusinessConflictException("IDEMPOTENCY_KEY_CONFLICT", "This sale key belongs to a different request.");
+        }
+        return new SaleResult(receipt(replay), false);
     }
 
     @Transactional(readOnly = true)
@@ -329,9 +347,12 @@ public class PosService {
         return value;
     }
 
-    private VariantView candidate(CashierShift shift, UUID variantId) {
+    private List<VariantView> candidates(CashierShift shift, List<UUID> variantIds) {
+        if (variantIds.isEmpty()) return List.of();
         Location location = shift.register().location();
-        Instant now = clock.instant();
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+        List<Object> arguments = new ArrayList<>(List.of(now, now, location.id()));
+        arguments.addAll(variantIds);
         List<VariantView> rows = jdbc.query("""
                 SELECT variants.public_id,products.name product_name,
                        COALESCE(products.primary_image,products.hero_image) thumbnail,
@@ -343,8 +364,8 @@ public class PosService {
                 LEFT JOIN pricing_variant_price prices ON prices.variant_id=variants.id
                      AND prices.valid_from<=? AND (prices.valid_to IS NULL OR prices.valid_to>?)
                 LEFT JOIN inventory_balance balances ON balances.variant_id=variants.id AND balances.location_id=?
-                WHERE variants.public_id=?
-                """, (row, index) -> {
+                WHERE variants.public_id IN (%s)
+                """.formatted(String.join(",", Collections.nCopies(variantIds.size(), "?"))), (row, index) -> {
             Long amount = row.getBigDecimal("amount") == null ? null : row.getBigDecimal("amount").longValueExact();
             long onHand = row.getLong("on_hand");
             long reserved = row.getLong("reserved");
@@ -356,9 +377,13 @@ public class PosService {
                     row.getObject("price_version_id", UUID.class), amount, "VND", onHand, reserved, available,
                     shift.register().publicId(), shift.register().code(), location.publicId(), location.code(),
                     location.name());
-        }, Timestamp.from(now), Timestamp.from(now), location.id(), variantId);
-        if (rows.isEmpty()) throw new ResourceNotFoundException("POS_VARIANT_NOT_FOUND", "Variant not found.");
-        return rows.getFirst();
+        }, arguments.toArray());
+        Map<UUID, VariantView> byId = new LinkedHashMap<>();
+        rows.forEach(row -> byId.putIfAbsent(row.id(), row));
+        if (!byId.keySet().containsAll(variantIds)) {
+            throw new ResourceNotFoundException("POS_VARIANT_NOT_FOUND", "Variant not found.");
+        }
+        return variantIds.stream().map(byId::get).toList();
     }
 
     static SaleState saleState(String lifecycle, Long amount, long available) {

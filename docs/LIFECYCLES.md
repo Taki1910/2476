@@ -113,6 +113,21 @@ limited POS exact-cash success directly issues on-hand stock and records
 immediate handover. `PAID` alone does not imply delivery or refund eligibility.
 The simple unpaid cancellation command is forbidden from `PAID`.
 
+### Online cash exception (ADR-0049)
+
+While the order remains PENDING_PAYMENT, scoped operations can move fulfillment
+from PENDING to PICKING to PREPARED and, for COD, OUT_FOR_DELIVERY. Keep stock
+reserved and voucher usage held. Owner cancellation before dispatch releases
+both. At 24 hours a PAY_AT_PICKUP reservation is no longer collectible and
+lazy expiry cancels order and fulfillment. COD has no prepaid timeout.
+
+Only scoped cashier collection from PREPARED pickup or OUT_FOR_DELIVERY COD
+atomically records PAID, redeems promotions, records cash and issues stock,
+ending in HANDED_OVER or DELIVERED respectively. Refusal from OUT_FOR_DELIVERY
+instead cancels both records and releases stock and voucher usage without
+revenue. A terminal result excludes every competing transition. VNPAY attempts
+and ADR-0048 financial returns are unavailable for these cash orders.
+
 The broader approved future lifecycle below remains unimplemented and requires
 a later slice to map or supersede the bounded `PAID` state explicitly.
 
@@ -371,6 +386,8 @@ PENDING/PICKING/PREPARED -> CANCELLED (guarded)
 
 ## 8. Return
 
+[ADR-0048](ADR/0048-return-refund-and-size-exchange.md) defines the implemented online VNPAY scope, including the seven-day window, location permissions, inspection dispositions and size exchanges. Its request states are `REQUESTED`, `APPROVED`, `RECEIVED`, `INSPECTED`, `CLOSED`, `REJECTED`, `CANCELLED` and `EXPIRED` for overdue exchange holds. The broader lifecycle below documents the design vocabulary for other return policies.
+
 ```text
 REQUESTED -> APPROVED -> IN_TRANSIT/EXPECTED -> RECEIVED -> INSPECTED -> CLOSED
           -> REJECTED
@@ -387,6 +404,8 @@ APPROVED/EXPECTED -> CANCELLED (before receipt when policy permits)
 - Terminal: `REJECTED`, `CANCELLED`, `CLOSED`.
 
 ## 9. Refund
+
+Within [ADR-0048](ADR/0048-return-refund-and-size-exchange.md), `ReturnRequest.INSPECTED` records the approved amount before a separate `ORDER_CANCEL` command starts a `REFUND` operation in `PROCESSING`. The immutable attempts and payment-scoped reconciliation described in the ADR govern provider outcomes, retry capacity and signed settlement corrections. The broader design below covers the request and approval phases of other refund policies.
 
 ```text
 REQUESTED -> APPROVED -> PROCESSING -> SUCCEEDED

@@ -54,18 +54,9 @@ public interface PaymentAttemptRepository extends JpaRepository<PaymentAttempt, 
                 .flatMap(this::findOrderIdByPaymentId).flatMap(this::findOrderPublicIdByOrderId);
     }
 
-    default Optional<UUID> findScopedOrderId(UUID ownerId, String idempotencyKey) {
-        return findPaymentIdByOwnerAndKey(ownerId, idempotencyKey)
-                .flatMap(this::findOrderIdByPaymentId).flatMap(this::findOrderPublicIdByOrderId);
-    }
-
     @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
     @Query(value = "SELECT payment_id FROM payment_attempt WHERE public_id = :attemptId", nativeQuery = true)
     Optional<Long> findPaymentIdByAttemptId(@Param("attemptId") UUID attemptId);
-
-    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
-    @Query(value = "SELECT payment_id FROM payment_attempt WHERE owner_account_public_id = :ownerId AND idempotency_key = :idempotencyKey", nativeQuery = true)
-    Optional<Long> findPaymentIdByOwnerAndKey(@Param("ownerId") UUID ownerId, @Param("idempotencyKey") String idempotencyKey);
 
     @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
     @Query(value = "SELECT order_id FROM payment WHERE id = :paymentId", nativeQuery = true)
@@ -79,6 +70,8 @@ public interface PaymentAttemptRepository extends JpaRepository<PaymentAttempt, 
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<PaymentAttempt> findByPaymentAndStatus(Payment payment, PaymentAttempt.Status status);
+
+    boolean existsByPaymentAndPublicId(Payment payment, UUID publicId);
 
     boolean existsByProviderAndProviderTransactionNoAndPublicIdNot(String provider, String providerTransactionNo, UUID publicId);
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLocale, t } from './i18n'
-import { evidenceHighlights, evidenceRows, evidenceValueLabel, productPositioning } from './product-evidence'
+import { evidenceCardSpecs, evidenceHighlights, evidenceRows, evidenceValueLabel, productPositioning } from './product-evidence'
 
 afterEach(() => setLocale('en'))
 
@@ -28,6 +28,18 @@ describe('controlled product evidence presentation', () => {
       ['Intended use', 'Road running'], ['Primary surface', 'Road / track'],
       ['Upper construction', 'Mesh textile'], ['Cut profile', 'Low top'],
     ])
+  })
+
+  it('builds consistent physical spec tags for catalog cards with partial fallback', () => {
+    expect(evidenceCardSpecs({
+      intendedUse: 'CASUAL_DAILY', primarySurface: 'SMOOTH_HARD_SURFACE',
+      upperConstruction: 'SYNTHETIC_LEATHER', cutProfile: 'LOW_TOP', primarySoleProfile: 'CUPSOLE',
+    })).toEqual(['Low top', 'Synthetic leather', 'Cupsole'])
+    expect(evidenceCardSpecs({
+      intendedUse: 'ROAD_RUNNING', primarySurface: 'ROAD_TRACK',
+      upperConstruction: null, cutProfile: 'LOW_TOP', primarySoleProfile: null,
+    })).toEqual(['Road running', 'Road / track'])
+    expect(evidenceCardSpecs(null)).toEqual([])
   })
 
   it('renders no placeholders or inferred defaults for unknown evidence', () => {

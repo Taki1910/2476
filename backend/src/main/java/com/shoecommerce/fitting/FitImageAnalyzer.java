@@ -7,7 +7,7 @@ import java.util.Iterator;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
-import javax.imageio.stream.ImageInputStream;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 
 import org.springframework.stereotype.Component;
 
@@ -92,8 +92,7 @@ public final class FitImageAnalyzer {
     private static BufferedImage decode(byte[] bytes) {
         if (bytes == null || bytes.length == 0) throw new InvalidRequestException("FIT_IMAGE_EMPTY", "Choose a PNG or JPEG image.");
         if (bytes.length > MAX_BYTES) throw new InvalidRequestException("FIT_IMAGE_TOO_LARGE", "The image must be 5 MB or smaller.");
-        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
-            if (input == null) throw invalidFormat();
+        try (var input = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) throw invalidFormat();
             ImageReader reader = readers.next();
@@ -110,7 +109,9 @@ public final class FitImageAnalyzer {
                 if (image == null) throw invalidFormat();
                 return image;
             } finally { reader.dispose(); }
-        } catch (IOException exception) {
+        } catch (InvalidRequestException validation) {
+            throw validation;
+        } catch (IOException | RuntimeException exception) {
             throw new InvalidRequestException("FIT_IMAGE_INVALID", "The image could not be decoded.");
         }
     }

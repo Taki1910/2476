@@ -1,10 +1,10 @@
 import {describe,expect,it} from 'vitest'
-import api from './api.ts?raw'
+import operationsApiSource from './operations-api.ts?raw'
 import promotions from './views/PromotionsView.vue?raw'
 
 describe('C3 promotion administration contract',()=>{
   it('sends replacement evidence and keeps family identity immutable',()=>{
-    expect(api).toContain('expectedPublishedRevisionId')
+    expect(operationsApiSource).toContain('expectedPublishedRevisionId')
     expect(promotions).toContain(':disabled="!!editor.familyId"')
     expect(promotions).toContain('pending.current?.id')
   })

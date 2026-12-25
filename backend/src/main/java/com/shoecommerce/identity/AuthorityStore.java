@@ -2,7 +2,12 @@ package com.shoecommerce.identity;
 
 import java.time.Instant;
 import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -117,6 +122,29 @@ public class AuthorityStore {
                 JOIN iam_permission permissions ON permissions.id = role_permissions.permission_id
                 WHERE account_roles.account_id = ?
                 """, String.class, accountId));
+    }
+
+    Map<Long, Map<String, List<String>>> staffAccessCodes(List<Long> ids) {
+        NamedParameterJdbcTemplate named = new NamedParameterJdbcTemplate(jdbcTemplate);
+        Map<Long, Map<String, List<String>>> result = new HashMap<>();
+        named.query("""
+                SELECT r.account_id, 'ROLE' kind, b.code
+                FROM iam_account_role r JOIN iam_role_bundle b ON b.id = r.role_id
+                WHERE r.account_id IN (:ids)
+                UNION
+                SELECT r.account_id, 'INHERITED', p.code
+                FROM iam_account_role r JOIN iam_role_permission rp ON rp.role_id = r.role_id
+                JOIN iam_permission p ON p.id = rp.permission_id WHERE r.account_id IN (:ids)
+                UNION
+                SELECT d.account_id, 'DIRECT', p.code
+                FROM iam_account_permission d JOIN iam_permission p ON p.id = d.permission_id
+                WHERE d.account_id IN (:ids)
+                """, Map.of("ids", ids), rs -> {
+            result.computeIfAbsent(rs.getLong("account_id"), ignored -> new HashMap<>())
+                    .computeIfAbsent(rs.getString("kind"), ignored -> new ArrayList<>()).add(rs.getString("code"));
+        });
+        result.values().forEach(byKind -> byKind.replaceAll((kind, codes) -> codes.stream().sorted().toList()));
+        return result;
     }
 
     private boolean hasDirectPermission(long accountId, PermissionCode permission) {

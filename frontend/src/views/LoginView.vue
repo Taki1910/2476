@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { t } from '../i18n'
 import { ApiError } from '../api'
@@ -9,6 +9,7 @@ import { loginDestination, safeReturnTo, signIn } from '../session'
 const route = useRoute()
 const router = useRouter()
 const form = reactive({ login: typeof route.query.login === 'string' ? route.query.login : '', password: '', busy: false })
+const showPassword = ref(false)
 const failure = shallowRef<unknown>()
 const errorMessage = computed(() => failure.value === undefined ? '' : failure.value instanceof ApiError && failure.value.status === 401
   ? t('Sign-in failed. Check your account details and try again.') : errorCopy(failure.value))
@@ -39,7 +40,10 @@ async function submit() {
       <label for="username">{{ t('Email or login') }}</label>
       <input id="username" v-model="form.login" name="username" autocomplete="username" maxlength="254" required :aria-describedby="errorMessage ? 'login-error' : undefined" />
       <label for="password">{{ t('Password') }}</label>
-      <input id="password" v-model="form.password" name="password" type="password" autocomplete="current-password" required :aria-describedby="errorMessage ? 'login-error' : undefined" />
+      <div class="password-field">
+        <input id="password" v-model="form.password" name="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required :aria-describedby="errorMessage ? 'login-error' : undefined" />
+        <button type="button" class="password-toggle" :aria-pressed="showPassword" :aria-label="t(showPassword ? 'Hide' : 'Show')" @click="showPassword = !showPassword">{{ t(showPassword ? 'Hide' : 'Show') }}</button>
+      </div>
       <p v-if="errorMessage" id="login-error" class="form-error" role="alert">{{ errorMessage }}</p>
       <button class="primary-button" type="submit" :disabled="form.busy">{{ t(form.busy ? 'Signing in…' : 'Sign in') }}</button>
       <p class="auth-alternate">{{ t('New to Shoe Commerce?') }} <RouterLink :to="{ path: '/register', query: { returnTo: safeReturnTo(route.query.returnTo) } }">{{ t('Register') }}</RouterLink></p>

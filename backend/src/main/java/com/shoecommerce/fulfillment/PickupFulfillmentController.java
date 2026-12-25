@@ -49,6 +49,25 @@ public class PickupFulfillmentController {
         return fulfillments.dispatch(actor, fulfillmentId, key);
     }
 
+    record CashReceipt(@jakarta.validation.constraints.NotNull UUID shiftId,
+            @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Positive
+            @jakarta.validation.constraints.Digits(integer = 19, fraction = 0)
+            @jakarta.validation.constraints.Max(Long.MAX_VALUE) java.math.BigDecimal amount) { }
+
+    @PostMapping("/api/v1/fulfillments/{fulfillmentId}/collect-cash")
+    PickupFulfillmentService.PickupFulfillmentView collectCash(
+            @AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID fulfillmentId,
+            @RequestHeader("Idempotency-Key") String key, @jakarta.validation.Valid @RequestBody CashReceipt receipt) {
+        return fulfillments.collectCash(actor, fulfillmentId, key, receipt.shiftId(), receipt.amount().longValueExact());
+    }
+
+    @PostMapping("/api/v1/fulfillments/{fulfillmentId}/refuse-cod")
+    PickupFulfillmentService.PickupFulfillmentView refuseCod(
+            @AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID fulfillmentId,
+            @RequestHeader("Idempotency-Key") String key) {
+        return fulfillments.refuseCod(actor, fulfillmentId, key);
+    }
+
     @PostMapping("/api/v1/fulfillments/{fulfillmentId}/delivered")
     PickupFulfillmentService.PickupFulfillmentView delivered(
             @AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID fulfillmentId,

@@ -57,7 +57,10 @@ import com.shoecommerce.platform.api.CorrelationIdFilter;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "spring.datasource.hikari.maximum-pool-size=2",
+        "spring.datasource.hikari.connection-timeout=3000"
+})
 @ActiveProfiles("test")
 @EnabledIfEnvironmentVariable(named = "SPRING_DATASOURCE_URL", matches = ".+")
 class VerticalSlice7ExternalIT {
@@ -176,6 +179,64 @@ class VerticalSlice7ExternalIT {
         assertThat(stored.status()).isEqualTo("PICKING");
         assertThat(stored.pickingStartedAt()).isEqualTo(afterFirst.pickingStartedAt());
         assertThat(auditCount("PICKUP_PICKING_STARTED", flow.fulfillmentId())).isEqualTo(1);
+    }
+
+    @Test
+    void transitionsWithOnlyOneConnectionAvailable() throws Exception {
+        Fixture fixture = fixture(2);
+        Flow flow = flow(fixture, "single-connection");
+
+        try (Connection occupied = dataSource.getConnection()) {
+            assertThat(occupied.isClosed()).isFalse();
+            assertThat(fulfillments.startPicking(fixture.operations(), flow.fulfillmentId()).status()).isEqualTo("PICKING");
+            assertThat(fulfillments.prepare(fixture.operations(), flow.fulfillmentId()).status()).isEqualTo("PREPARED");
+        }
+    }
+
+    @Test
+    void queueKeepsActiveDeliveryAheadOfCancelledHistory() {
+        Fixture fixture = fixture(2);
+        Flow flow = flow(fixture, "queue-priority");
+        UUID actor = fixture.operations().publicId();
+        jdbc.update("""
+                UPDATE pickup_fulfillment SET status = 'OUT_FOR_DELIVERY', fulfillment_type = 'DELIVERY',
+                    receiver_name = 'Recipient', receiver_phone = '0900000000', delivery_address = 'Test address',
+                    picking_started_at = created_at, prepared_at = created_at, prepared_by_account_public_id = ?,
+                    dispatched_at = created_at, dispatched_by_account_public_id = ?, dispatch_idempotency_key = 'queue-priority'
+                WHERE public_id = ?
+                """, actor, actor, flow.fulfillmentId());
+        jdbc.update("""
+                DECLARE @reservations TABLE (public_id UNIQUEIDENTIFIER);
+                INSERT INTO inventory_reservation
+                    (public_id, owner_account_public_id, variant_id, location_id, quantity, status, created_at, released_at)
+                OUTPUT inserted.public_id INTO @reservations
+                SELECT TOP (100) NEWID(), source.owner_account_public_id, source.variant_id, source.location_id,
+                    1, 'RELEASED', DATEADD(day, -1, source.created_at), DATEADD(day, -1, source.created_at)
+                FROM inventory_reservation source CROSS JOIN sys.all_objects
+                WHERE source.public_id = ?;
+
+                DECLARE @orders TABLE (id BIGINT, reservation_id UNIQUEIDENTIFIER);
+                INSERT INTO commerce_order
+                    (public_id, owner_account_public_id, responsible_branch_public_id, reservation_public_id,
+                     currency, status, created_at, cancelled_at, merchandise_amount, total_amount)
+                OUTPUT inserted.id, inserted.reservation_public_id INTO @orders
+                SELECT NEWID(), source.owner_account_public_id, source.responsible_branch_public_id, reservations.public_id,
+                    'VND', 'CANCELLED', DATEADD(day, -1, source.created_at), DATEADD(day, -1, source.created_at),
+                    source.merchandise_amount, source.total_amount
+                FROM commerce_order source CROSS JOIN @reservations reservations
+                WHERE source.public_id = ?;
+
+                INSERT INTO commerce_order_item
+                    (public_id, order_id, variant_public_id, location_public_id, quantity, unit_price_amount,
+                     reservation_public_id, sku_snapshot, size_snapshot)
+                SELECT NEWID(), orders.id, ?, ?, 1, 120000, orders.reservation_id, 'HISTORY', '42'
+                FROM @orders orders;
+                """, flow.reservationId(), flow.orderId(), fixture.variantId(), fixture.locationId());
+
+        var queue = workQueue.queue(fixture.operations());
+        assertThat(queue).hasSize(100);
+        assertThat(queue.getFirst().fulfillmentId()).isEqualTo(flow.fulfillmentId());
+        assertThat(queue.getFirst().fulfillmentStatus()).isEqualTo("OUT_FOR_DELIVERY");
     }
 
     @Test

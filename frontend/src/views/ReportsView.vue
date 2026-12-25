@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { ApiError, api, type InventoryReport, type NetSalesReport, type ProductSalesReport, type ReconciliationEntry, type ReconciliationReport, type ReportScope } from '../api'
 import { errorCopy, formatDateTime, formatVnd } from '../format'
 import { messageLabel, statusLabel, t } from '../i18n'
@@ -11,8 +14,13 @@ const net = ref<NetSalesReport>()
 const products = ref<ProductSalesReport>()
 const inventory = ref<InventoryReport>()
 const reconciliation = ref<ReconciliationReport>()
+const exceptionLedger = ref<ReconciliationReport>()
 const filters = reactive({ locationId: '', fromDate: '', toDate: '', sku: '' })
 const state = reactive({ loadingScope: true, refreshing: false, error: '' })
+const pageSize = 50
+type PagedReport = 'inventory' | 'reconciliation' | 'exceptions'
+const pageLoading = reactive({ inventory: false, reconciliation: false, exceptions: false })
+const pageError = reactive({ inventory: '', reconciliation: '', exceptions: '' })
 const refreshAnnouncement = ref('')
 const reconciliationNotice = ref('')
 const reconciliationNoticeError = ref(false)
@@ -25,6 +33,9 @@ function clearReports() {
   products.value = undefined
   inventory.value = undefined
   reconciliation.value = undefined
+  exceptionLedger.value = undefined
+  pageLoading.inventory = pageLoading.reconciliation = pageLoading.exceptions = false
+  pageError.inventory = pageError.reconciliation = pageError.exceptions = ''
   refreshAnnouncement.value = ''
 }
 watch(() => [filters.locationId, filters.fromDate, filters.toDate, filters.sku], () => {
@@ -35,10 +46,10 @@ watch(() => [filters.locationId, filters.fromDate, filters.toDate, filters.sku],
 onBeforeUnmount(() => { active = false; generation++ })
 
 const location = computed(() => net.value?.context.scope)
-const exceptions = computed(() => reconciliation.value?.entries.filter(entry => entry.exception) ?? [])
+const exceptions = computed(() => exceptionLedger.value?.entries.filter(entry => entry.exception) ?? [])
 const financialEntries = computed(() => reconciliation.value?.entries.filter(entry => !entry.exception) ?? [])
-const hasReports = computed(() => Boolean(net.value && products.value && inventory.value && reconciliation.value))
-const lowStock = computed(() => inventory.value?.rows.filter(row => row.available <= 2).length ?? 0)
+const hasReports = computed(() => Boolean(net.value && products.value && inventory.value && reconciliation.value && exceptionLedger.value))
+const lowStock = computed(() => inventory.value?.lowStockCount ?? inventory.value?.rows.filter(row => row.available <= 2).length ?? 0)
 const breakdown = computed(() => net.value ? [
   ['Merchandise before discounts', net.value.merchandiseGross],
   ['Item discounts', net.value.itemDiscount], ['Order discounts', net.value.orderDiscount],
@@ -48,7 +59,7 @@ const breakdown = computed(() => net.value ? [
   ['Shipping reversals', net.value.shippingVoids], ['Unallocated legacy reversals', net.value.unallocatedLegacyVoids],
 ] as [string, string][] : [])
 
-async function refresh() {
+async function refresh(pages: Partial<Record<PagedReport, number>> = {}) {
   const request = ++generation
   clearReports()
   if (!filters.locationId || !filters.fromDate || !filters.toDate) return
@@ -59,17 +70,19 @@ async function refresh() {
   state.refreshing = true
   state.error = ''
   try {
-    const [nextNet, nextProducts, nextInventory, nextReconciliation] = await Promise.all([
-      api.netSales(filters.fromDate, filters.toDate, filters.locationId),
-      api.productSales(filters.fromDate, filters.toDate, filters.locationId),
-      api.inventoryReport(filters.locationId, filters.sku.trim()),
-      api.reconciliation(filters.fromDate, filters.toDate, filters.locationId),
+    const [nextNet, nextProducts, nextInventory, nextReconciliation, nextExceptions] = await Promise.all([
+      operationsApi.netSales(filters.fromDate, filters.toDate, filters.locationId),
+      operationsApi.productSales(filters.fromDate, filters.toDate, filters.locationId),
+      operationsApi.inventoryReport(filters.locationId, filters.sku.trim(), { page: pages.inventory ?? 0, size: pageSize }),
+      fetchReconciliationPage(pages.reconciliation ?? 0, false),
+      fetchReconciliationPage(pages.exceptions ?? 0, true),
     ])
     if (request !== generation) return
     net.value = nextNet
     products.value = nextProducts
     inventory.value = nextInventory
     reconciliation.value = nextReconciliation
+    exceptionLedger.value = nextExceptions
     refreshAnnouncement.value = t('Reports refreshed. Data is current as of {time}.', { time: formatDateTime(nextNet.context.asOf) })
   } catch (error) {
     if (request === generation) state.error = errorCopy(error)
@@ -78,11 +91,47 @@ async function refresh() {
   }
 }
 
+function fetchReconciliationPage(page: number, exceptionsOnly: boolean) {
+  return operationsApi.reconciliation(filters.fromDate, filters.toDate, filters.locationId,
+    exceptionsOnly ? { page, size: pageSize, exceptionsOnly } : { page, size: pageSize })
+}
+
+async function changePage(report: PagedReport, page: number) {
+  if (page < 0 || !hasReports.value || pageLoading[report] || reconcilingAttempt.value) return
+  const request = generation
+  const paging = { page, size: pageSize }
+  pageLoading[report] = true
+  pageError[report] = ''
+  try {
+    if (report === 'inventory') {
+      const result = await operationsApi.inventoryReport(filters.locationId, filters.sku.trim(), paging)
+      if (request === generation) inventory.value = result
+    } else {
+      const result = await fetchReconciliationPage(page, report === 'exceptions')
+      if (request === generation) {
+        if (report === 'exceptions') exceptionLedger.value = result
+        else reconciliation.value = result
+      }
+    }
+  } catch (error) {
+    if (request !== generation) return
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      generation++
+      clearReports()
+      state.error = errorCopy(error)
+    } else {
+      pageError[report] = errorCopy(error)
+    }
+  } finally {
+    if (request === generation) pageLoading[report] = false
+  }
+}
+
 async function loadScope() {
   state.loadingScope = true
   state.error = ''
   try {
-    scope.value = await api.reportScope()
+    scope.value = await operationsApi.reportScope()
     if (!active) return
     filters.fromDate = scope.value.defaultFromDate
     filters.toDate = scope.value.defaultToDate
@@ -101,8 +150,22 @@ const canReconcile = (entry: ReconciliationEntry) => entry.category === 'PAYMENT
   && entry.status === 'REVIEW_REQUIRED'
   && !!session.account?.permissions.includes('PAYMENT_RECONCILE')
 
+function reviewReason(entry: ReconciliationEntry): string {
+  switch (entry.category) {
+    case 'PAYMENT_REVIEW':
+      return 'The provider reported payment, but the order was not confirmed. This amount is not recognized as a completed sale.'
+    case 'REVERSAL_EVIDENCE_CONFLICT':
+      return 'VNPAY evidence conflicts with the recorded reversal. Review the provider evidence before adjusting the transaction.'
+    case 'REFUND_RECONCILIATION':
+      return 'The refund outcome is unresolved or its allocation was released.'
+    default:
+      return 'The reversal outcome is unresolved or its allocation was released. It is not a successful void.'
+  }
+}
+
 async function reconcileEntry(entry: ReconciliationEntry) {
-  if (!canReconcile(entry) || reconcilingAttempt.value) return
+  if (!canReconcile(entry) || reconcilingAttempt.value || pageLoading.exceptions) return
+  const request = generation
   const command = reconciliationCommands.get(entry.referenceId) ?? {}
   reconciliationCommands.set(entry.referenceId, command)
   reconcilingAttempt.value = entry.referenceId
@@ -110,19 +173,29 @@ async function reconcileEntry(entry: ReconciliationEntry) {
   reconciliationNoticeError.value = false
   try {
     const result = await submitManualReconciliation(command, entry.referenceId,
-      key => api.reconcilePaymentAttempt(entry.referenceId, key))
+      key => operationsApi.reconcilePaymentAttempt(entry.referenceId, key))
     reconciliationCommands.delete(entry.referenceId)
-    await refresh()
+    if (request !== generation) return
+    const refreshGeneration = generation + 1
+    await refresh({
+      inventory: inventory.value?.pagination?.page,
+      reconciliation: reconciliation.value?.pagination?.page,
+      exceptions: exceptionLedger.value?.pagination?.page,
+    })
+    if (refreshGeneration !== generation || !hasReports.value) return
     reconciliationNotice.value = t(result.outcome === 'RESOLVED_PAID' || result.outcome === 'RESOLVED_FAILED'
       ? 'Resolved' : result.outcome === 'STILL_REVIEW_REQUIRED' ? 'Still requires review' : 'Still unresolved')
   } catch (error) {
+    if (request !== generation) return
     reconciliationNoticeError.value = true
     reconciliationNotice.value = t(error instanceof ApiError && error.code === 'PAYMENT_PROVIDER_UNAVAILABLE'
       ? 'Provider unavailable'
       : error instanceof ApiError && error.code === 'PAYMENT_RECONCILIATION_RESULT_MISMATCH'
         ? 'Result mismatch'
         : error instanceof ApiError && error.code === 'CONCURRENCY_RETRY_REQUIRED'
-          ? 'Concurrent update. Retry the same action.' : 'Reconciliation failed safely.')
+          ? 'Concurrent update. Retry the same action.'
+          : error instanceof ApiError && error.code === 'PAYMENT_RECONCILIATION_IN_PROGRESS'
+            ? 'Reconciliation is still in progress.' : 'Reconciliation failed safely.')
   } finally {
     reconcilingAttempt.value = ''
   }
@@ -156,7 +229,7 @@ async function reconcileEntry(entry: ReconciliationEntry) {
     </section>
 
     <template v-else>
-      <form class="report-filters" :aria-label="t('Report filters')" @submit.prevent="refresh">
+      <form class="report-filters" :aria-label="t('Report filters')" @submit.prevent="refresh()">
         <div class="report-field report-location-field">
           <label for="report-location">{{ t('Location') }}</label>
           <select id="report-location" v-model="filters.locationId" required>
@@ -184,7 +257,7 @@ async function reconcileEntry(entry: ReconciliationEntry) {
 
       <p v-if="state.error" class="report-error" role="alert">
         {{ messageLabel(state.error) }}
-        <button type="button" @click="refresh">{{ t('Retry') }}</button>
+        <button type="button" @click="refresh()">{{ t('Retry') }}</button>
       </p>
       <p class="sr-only" role="status" aria-live="polite">{{ refreshAnnouncement }}</p>
 
@@ -215,12 +288,12 @@ async function reconcileEntry(entry: ReconciliationEntry) {
               <h2>{{ t('Revenue overview') }}</h2>
             </div>
           </header>
-          <div class="sales-equation" :aria-label="t('Online sales plus point of sale cash minus successful voids equals net sales')">
+          <div class="sales-equation" :aria-label="t('Online sales plus point of sale cash minus successful reversals equals net sales')">
             <div><span>{{ t('Online successful') }}</span><strong>{{ formatVnd(net!.onlineGross) }}</strong></div>
             <b aria-hidden="true">+</b>
             <div><span>{{ t('POS cash') }}</span><strong>{{ formatVnd(net!.posGross) }}</strong></div>
             <b aria-hidden="true">−</b>
-            <div><span>{{ t('Successful voids') }}</span><strong>{{ formatVnd(net!.successfulVoids) }}</strong></div>
+            <div><span>{{ t('Successful reversals') }}</span><strong>{{ formatVnd(net!.successfulVoids) }}</strong></div>
             <b aria-hidden="true">=</b>
             <div class="equation-net"><span>{{ t('Net sales') }}</span><strong>{{ formatVnd(net!.netSales) }}</strong></div>
           </div>
@@ -233,7 +306,7 @@ async function reconcileEntry(entry: ReconciliationEntry) {
           </div>
           <p v-if="net!.unallocatedLegacyVoids !== '0'" class="report-note" role="status">{{ t('Legacy reversals are not assigned to products. Review the legacy amount when reconciling product totals.') }}</p>
           <p class="report-note">{{ t('Sales channels are not cash counts. Online payments do not add to register cash.') }}</p>
-          <details class="cash-explanation"><summary>{{ t('How net revenue is calculated') }}</summary><p>{{ t('Online sales plus point of sale cash minus successful voids equals net sales') }}</p></details>
+          <details class="cash-explanation"><summary>{{ t('How net revenue is calculated') }}</summary><p>{{ t('Online sales plus point of sale cash minus successful reversals equals net sales') }}</p></details>
           <details class="cash-explanation"><summary>{{ t('Cash reconciliation') }}</summary><p>{{ t('Expected cash is accepted cash within a cashier shift. Actual counted cash and the difference are not recorded by this workflow.') }}</p></details>
         </section>
 
@@ -247,13 +320,13 @@ async function reconcileEntry(entry: ReconciliationEntry) {
           </header>
           <div v-if="products!.rows.length" class="report-table-wrap" tabindex="0" :aria-label="t('Product sales table')">
             <table class="responsive-report-table">
-              <thead><tr><th>SKU</th><th>{{ t('Size') }}</th><th class="number">{{ t('Gross') }}</th><th class="number">{{ t('Item discounts') }}</th><th class="number">{{ t('Order discounts') }}</th><th class="number">{{ t('Voucher discounts') }}</th><th class="number">{{ t('Paid merchandise before reversals') }}</th><th class="number">{{ t('Voids') }}</th><th class="number">{{ t('Net') }}</th></tr></thead>
+              <thead><tr><th>SKU</th><th>{{ t('Size') }}</th><th class="number">{{ t('Gross') }}</th><th class="number">{{ t('Item discounts') }}</th><th class="number">{{ t('Order discounts') }}</th><th class="number">{{ t('Voucher discounts') }}</th><th class="number">{{ t('Paid merchandise before reversals') }}</th><th class="number">{{ t('Reversals') }}</th><th class="number">{{ t('Net') }}</th></tr></thead>
               <tbody>
                 <tr v-for="row in products!.rows" :key="row.variantId">
-                  <th scope="row" data-label="SKU">{{ row.sku }}</th><td :data-label="t('Size')">{{ row.size }}</td><td class="number" :data-label="t('Gross')">{{ formatVnd(row.grossSales) }}</td><td class="number" :data-label="t('Item discounts')">{{ formatVnd(row.itemDiscount) }}</td><td class="number" :data-label="t('Order discounts')">{{ formatVnd(row.orderDiscount) }}</td><td class="number" :data-label="t('Voucher discounts')">{{ formatVnd(row.voucherDiscount) }}</td><td class="number" :data-label="t('Paid merchandise before reversals')">{{ formatVnd(row.merchandiseNetBeforeReversal) }}</td><td class="number" :data-label="t('Voids')">{{ formatVnd(row.successfulVoids) }}</td><td class="number report-total" :data-label="t('Net')">{{ formatVnd(row.netSales) }}</td>
+                  <th scope="row" data-label="SKU">{{ row.sku }}</th><td :data-label="t('Size')">{{ row.size }}</td><td class="number" :data-label="t('Gross')">{{ formatVnd(row.grossSales) }}</td><td class="number" :data-label="t('Item discounts')">{{ formatVnd(row.itemDiscount) }}</td><td class="number" :data-label="t('Order discounts')">{{ formatVnd(row.orderDiscount) }}</td><td class="number" :data-label="t('Voucher discounts')">{{ formatVnd(row.voucherDiscount) }}</td><td class="number" :data-label="t('Paid merchandise before reversals')">{{ formatVnd(row.merchandiseNetBeforeReversal) }}</td><td class="number" :data-label="t('Reversals')">{{ formatVnd(row.successfulVoids) }}</td><td class="number report-total" :data-label="t('Net')">{{ formatVnd(row.netSales) }}</td>
                 </tr>
               </tbody>
-              <tfoot><tr><th colspan="2" scope="row">{{ t('All reported products') }}</th><td class="number" :data-label="t('Gross')">{{ formatVnd(products!.grossSales) }}</td><td class="number" :data-label="t('Item discounts')">{{ formatVnd(products!.itemDiscount) }}</td><td class="number" :data-label="t('Order discounts')">{{ formatVnd(products!.orderDiscount) }}</td><td class="number" :data-label="t('Voucher discounts')">{{ formatVnd(products!.voucherDiscount) }}</td><td class="number" :data-label="t('Paid merchandise before reversals')">{{ formatVnd(products!.merchandiseNetBeforeReversal) }}</td><td class="number" :data-label="t('Voids')">{{ formatVnd(products!.successfulVoids) }}</td><td class="number" :data-label="t('Net')">{{ formatVnd(products!.netSales) }}</td></tr></tfoot>
+              <tfoot><tr><th colspan="2" scope="row">{{ t('All reported products') }}</th><td class="number" :data-label="t('Gross')">{{ formatVnd(products!.grossSales) }}</td><td class="number" :data-label="t('Item discounts')">{{ formatVnd(products!.itemDiscount) }}</td><td class="number" :data-label="t('Order discounts')">{{ formatVnd(products!.orderDiscount) }}</td><td class="number" :data-label="t('Voucher discounts')">{{ formatVnd(products!.voucherDiscount) }}</td><td class="number" :data-label="t('Paid merchandise before reversals')">{{ formatVnd(products!.merchandiseNetBeforeReversal) }}</td><td class="number" :data-label="t('Reversals')">{{ formatVnd(products!.successfulVoids) }}</td><td class="number" :data-label="t('Net')">{{ formatVnd(products!.netSales) }}</td></tr></tfoot>
             </table>
           </div>
           <p v-else class="inline-empty">{{ t('No successful sales or voids fall inside this interval.') }}</p>
@@ -273,7 +346,7 @@ async function reconcileEntry(entry: ReconciliationEntry) {
               <tbody><tr v-for="row in inventory!.rows" :key="row.variantId"><th scope="row" :data-label="t('Product')">{{ row.productName }}</th><td data-label="SKU">{{ row.sku }}</td><td :data-label="t('Size')">{{ row.size }}</td><td class="number" :data-label="t('On hand')">{{ row.onHand }}</td><td class="number" :data-label="t('Reserved')">{{ row.reserved }}</td><td class="number report-total" :data-label="t('Available')">{{ row.available }}</td><td :data-label="t('Updated')">{{ formatDateTime(row.updatedAt) }}</td></tr></tbody>
             </table>
           </div>
-          <p v-else class="inline-empty">{{ t('No inventory balance matches this location and SKU filter.') }}</p>
+          <p v-else class="inline-empty">{{ t(inventory!.pagination?.page ? 'No inventory balances on this page.' : 'No inventory balance matches this location and SKU filter.') }}</p>
           <div class="evidence-grid">
             <section>
               <h3>{{ t('Recent stock movements') }} <span>{{ inventory!.movements.length }}</span></h3>
@@ -298,6 +371,15 @@ async function reconcileEntry(entry: ReconciliationEntry) {
               <p v-else class="inline-empty">{{ t('No active, adopted, or committed reservation contributes evidence.') }}</p>
             </section>
           </div>
+          <nav v-if="inventory!.pagination && (inventory!.pagination.page > 0 || inventory!.pagination.hasNext)"
+            class="report-controls" :aria-label="t('Inventory pages')" :aria-busy="pageLoading.inventory">
+            <button type="button" :disabled="pageLoading.inventory || !!reconcilingAttempt || inventory!.pagination.page === 0"
+              @click="changePage('inventory', inventory!.pagination.page - 1)">{{ t('Previous') }}</button>
+            <span aria-live="polite">{{ t('Page {page}', { page: inventory!.pagination.page + 1 }) }}</span>
+            <button type="button" :disabled="pageLoading.inventory || !!reconcilingAttempt || !inventory!.pagination.hasNext"
+              @click="changePage('inventory', inventory!.pagination.page + 1)">{{ t('Next') }}</button>
+          </nav>
+          <p v-if="pageError.inventory" class="report-error" role="alert">{{ messageLabel(pageError.inventory) }}</p>
         </section>
 
         <section id="reconciliation" class="report-section">
@@ -308,11 +390,11 @@ async function reconcileEntry(entry: ReconciliationEntry) {
             </div>
           </header>
           <section id="exceptions" class="exception-ledger" :data-empty="exceptions.length === 0">
-            <h3>{{ t('Transactions requiring review') }} <span>{{ exceptions.length }}</span></h3>
+            <h3>{{ t('Transactions requiring review') }} <span>{{ exceptionLedger!.pagination ? exceptionLedger!.exceptionCount : exceptions.length }}</span></h3>
             <p v-if="reconciliationNotice" :class="reconciliationNoticeError ? 'report-error' : 'report-note'"
               :role="reconciliationNoticeError ? 'alert' : 'status'">{{ reconciliationNotice }}</p>
-            <p v-if="!exceptions.length">{{ t('No payment reconciliation issue requires review in this interval.') }}</p>
-            <p v-else>{{ t('Exception evidence stays visible and does not count as a successful sale or void.') }}</p>
+            <p v-if="!exceptions.length">{{ t(exceptionLedger!.exceptionCount > 0 ? 'No exceptions on this page.' : 'No payment reconciliation issue requires review in this interval.') }}</p>
+            <p v-else>{{ t('Exceptions have no effect on net sales until settlement is recorded.') }}</p>
             <ol v-if="exceptions.length" class="reconciliation-list">
               <li v-for="entry in exceptions" :key="entry.referenceId">
                 <div><strong>{{ statusLabel(entry.status) }}</strong><span>{{ statusLabel(entry.category) }}</span></div>
@@ -326,15 +408,26 @@ async function reconcileEntry(entry: ReconciliationEntry) {
                     <div><dt>{{ t('Occurred') }}</dt><dd><time :datetime="entry.occurredAt">{{ formatDateTime(entry.occurredAt) }}</time> · Asia/Ho_Chi_Minh</dd></div>
                     <div><dt>{{ t('Revenue impact') }}</dt><dd class="money">{{ formatVnd(entry.netEffect) }}</dd></div>
                   </dl>
-                  <p><strong>{{ t('Reason for review') }}:</strong> {{ t(entry.category === 'PAYMENT_REVIEW' ? 'The provider reported payment, but the order was not confirmed. This amount is not recognized as a completed sale.' : 'The reversal outcome is unresolved or its allocation was released. It is not a successful void.') }}</p>
+                  <p><strong>{{ t('Reason for review') }}:</strong> {{ t(reviewReason(entry)) }}</p>
                   <p>{{ t(canReconcile(entry) ? 'Use the stored transaction reference to query VNPAY. The server verifies the signed result before any legal state change.' : 'Keep both references for the authorized financial review.') }}</p>
                   <button v-if="canReconcile(entry)" type="button" class="text-button"
-                    :disabled="Boolean(reconcilingAttempt)" @click="reconcileEntry(entry)">
+                    :disabled="Boolean(reconcilingAttempt) || pageLoading.exceptions" @click="reconcileEntry(entry)">
                     {{ t(reconcilingAttempt === entry.referenceId ? 'Reconciling…' : 'Reconcile with VNPAY') }}
                   </button>
+                  <RouterLink v-if="session.account?.permissions.includes('PAYMENT_RECONCILE') && ['REFUND_RECONCILIATION', 'REVERSAL_EVIDENCE_CONFLICT'].includes(entry.category)"
+                    class="text-button" :to="{ name: 'refund-operations', query: { order: entry.orderId } }">{{ t('Open refund review') }}</RouterLink>
                 </details>
               </li>
             </ol>
+            <nav v-if="exceptionLedger!.pagination && (exceptionLedger!.pagination.page > 0 || exceptionLedger!.pagination.hasNext)"
+              class="report-controls" :aria-label="t('Exception pages')" :aria-busy="pageLoading.exceptions">
+              <button type="button" :disabled="pageLoading.exceptions || !!reconcilingAttempt || exceptionLedger!.pagination.page === 0"
+                @click="changePage('exceptions', exceptionLedger!.pagination.page - 1)">{{ t('Previous') }}</button>
+              <span aria-live="polite">{{ t('Page {page}', { page: exceptionLedger!.pagination.page + 1 }) }}</span>
+              <button type="button" :disabled="pageLoading.exceptions || !!reconcilingAttempt || !exceptionLedger!.pagination.hasNext"
+                @click="changePage('exceptions', exceptionLedger!.pagination.page + 1)">{{ t('Next') }}</button>
+            </nav>
+            <p v-if="pageError.exceptions" class="report-error" role="alert">{{ messageLabel(pageError.exceptions) }}</p>
           </section>
           <div v-if="financialEntries.length" class="report-table-wrap" tabindex="0" :aria-label="t('Financial reconciliation table')">
             <table class="responsive-report-table">
@@ -342,7 +435,16 @@ async function reconcileEntry(entry: ReconciliationEntry) {
               <tbody><tr v-for="entry in financialEntries" :key="entry.referenceId"><th scope="row" :data-label="t('Source')">{{ statusLabel(entry.category) }}</th><td :data-label="t('Status')">{{ statusLabel(entry.status) }}</td><td :data-label="t('Order')"><code>{{ entry.orderId }}</code></td><td :data-label="t('Occurred')">{{ formatDateTime(entry.occurredAt) }}</td><td class="number" :data-label="t('Amount')">{{ formatVnd(entry.amount) }}</td><td class="number report-total" :data-label="t('Net effect')">{{ formatVnd(entry.netEffect) }}</td></tr></tbody>
             </table>
           </div>
-          <p v-else class="inline-empty">{{ t('No successful payment, cash tender, or void facts fall inside this interval.') }}</p>
+          <p v-else class="inline-empty">{{ t(reconciliation!.pagination && (reconciliation!.pagination.page > 0 || reconciliation!.pagination.hasNext) ? 'No successful financial entries on this page.' : 'No successful payment, cash tender, or void facts fall inside this interval.') }}</p>
+          <nav v-if="reconciliation!.pagination && (reconciliation!.pagination.page > 0 || reconciliation!.pagination.hasNext)"
+            class="report-controls" :aria-label="t('Reconciliation pages')" :aria-busy="pageLoading.reconciliation">
+            <button type="button" :disabled="pageLoading.reconciliation || !!reconcilingAttempt || reconciliation!.pagination.page === 0"
+              @click="changePage('reconciliation', reconciliation!.pagination.page - 1)">{{ t('Previous') }}</button>
+            <span aria-live="polite">{{ t('Page {page}', { page: reconciliation!.pagination.page + 1 }) }}</span>
+            <button type="button" :disabled="pageLoading.reconciliation || !!reconcilingAttempt || !reconciliation!.pagination.hasNext"
+              @click="changePage('reconciliation', reconciliation!.pagination.page + 1)">{{ t('Next') }}</button>
+          </nav>
+          <p v-if="pageError.reconciliation" class="report-error" role="alert">{{ messageLabel(pageError.reconciliation) }}</p>
         </section>
       </div>
     </template>

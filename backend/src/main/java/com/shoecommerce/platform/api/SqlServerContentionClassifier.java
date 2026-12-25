@@ -6,13 +6,13 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
-final class SqlServerContentionClassifier {
+public final class SqlServerContentionClassifier {
     private static final int DEADLOCK_VICTIM = 1205;
     private static final int LOCK_TIMEOUT = 1222;
 
     private SqlServerContentionClassifier() { }
 
-    static boolean isRetryable(Throwable failure) {
+    public static boolean isRetryable(Throwable failure) {
         if (failure == null) return false;
         ArrayDeque<Throwable> pending = new ArrayDeque<>();
         Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());

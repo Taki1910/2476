@@ -9,7 +9,7 @@ describe('C2 promotion administration contract',()=>{
   })
   it('allows draft edits while published rows only expose lifecycle actions',()=>{
     expect(promotions).toMatch(/v-if="revision\.status==='DRAFT'"[^>]*@click="beginEdit\(revision\)"/)
-    expect(promotions).toContain('await api.editPromotion(editor.value.editingId,draft())')
+    expect(promotions).toContain('await operationsApi.editPromotion(editor.value.editingId,draft())')
     expect(promotions).toMatch(/v-if="selected\.currentPublished"[^>]*@click="beginRevision\(selected\.currentPublished\)"/)
     expect(promotions).not.toMatch(/v-if="revision\.status==='PUBLISHED'"[^>]*@click="beginEdit\(revision\)"/)
   })

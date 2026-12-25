@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { api, ApiError, type PosReceipt, type PosRegister, type PosShift, type PosVariant } from '../api'
+import { ApiError, type PosReceipt, type PosRegister, type PosShift, type PosVariant } from '../api'
 import { formatDateTime, formatVnd, posErrorCopy } from '../format'
 import { messageLabel, t } from '../i18n'
 import { acceptScannedCandidate, candidateStateLabel, evaluateCashTender, moveCandidateSelection, posSaleKeyAfterFailure, selectedCandidate } from '../pos-workflow'
@@ -8,6 +10,7 @@ import { acceptScannedCandidate, candidateStateLabel, evaluateCashTender, moveCa
 const registers = ref<PosRegister[]>([])
 const shift = ref<PosShift>()
 const selectedRegister = ref('')
+const selectedRegisterInfo = computed(() => registers.value.find(register => register.id === selectedRegister.value))
 const lookupMode = ref<'scan' | 'search'>('scan')
 const lookupText = ref('')
 const variant = ref<PosVariant>()
@@ -36,7 +39,7 @@ const tender = computed(() => variant.value?.amount === null || variant.value?.a
   : evaluateCashTender(cashReceived.value, variant.value.amount))
 const variantCanSell = computed(() => variant.value?.saleState === 'SELLABLE'
   && variant.value.amount !== null && !!variant.value.priceVersionId)
-const canSell = computed(() => variantCanSell.value && tender.value.status === 'ready' && !selling.value)
+const canSell = computed(() => variantCanSell.value && tender.value.status === 'ready' && !selling.value && !lookingUp.value)
 const cashStatus = computed(() => {
   if (tender.value.status === 'empty') return t('Enter the cash received.')
   if (tender.value.status === 'invalid') return t('Enter a whole, non-negative VND amount within the supported range.')
@@ -62,7 +65,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [current, accessible] = await Promise.all([api.currentPosShift(), api.posRegisters()])
+    const [current, accessible] = await Promise.all([operationsApi.currentPosShift(), operationsApi.posRegisters()])
     shift.value = current
     registers.value = accessible
     selectedRegister.value = current?.register.id ?? accessible[0]?.id ?? ''
@@ -81,7 +84,7 @@ async function openShift() {
   opening.value = true
   error.value = ''
   try {
-    shift.value = await api.openPosShift(selectedRegister.value)
+    shift.value = await operationsApi.openPosShift(selectedRegister.value)
     await focusLookup()
   } catch (reason) {
     error.value = posErrorCopy(reason)
@@ -104,6 +107,11 @@ function resetLookupResult() {
   completedTender.value = undefined
 }
 
+function editLookup() {
+  if (lookupMode.value === 'search') resetLookupResult()
+  else lookupError.value = ''
+}
+
 async function setLookupMode(mode: 'scan' | 'search') {
   lookupMode.value = mode
   lookupText.value = ''
@@ -119,12 +127,14 @@ function chooseCandidate(candidate: PosVariant) {
 }
 
 async function resolveBarcode() {
-  if (!shift.value || !lookupText.value.trim()) return
+  if (!shift.value || !lookupText.value.trim() || lookingUp.value || selling.value) return
   lookingUp.value = true
-  resetLookupResult()
+  lookupError.value = ''
   try {
-    const resolved = await api.posBarcode(shift.value.id, lookupText.value.trim())
-    chooseCandidate(acceptScannedCandidate(variant.value, resolved).candidate)
+    const resolved = await operationsApi.posBarcode(shift.value.id, lookupText.value.trim())
+    const candidate = acceptScannedCandidate(variant.value, resolved).candidate
+    resetLookupResult()
+    chooseCandidate(candidate)
     lookupText.value = ''
   } catch (reason) {
     lookupError.value = posErrorCopy(reason)
@@ -134,11 +144,11 @@ async function resolveBarcode() {
 }
 
 async function searchProducts() {
-  if (!shift.value || !lookupText.value.trim()) return
+  if (!shift.value || !lookupText.value.trim() || lookingUp.value || selling.value) return
   lookingUp.value = true
   resetLookupResult()
   try {
-    candidates.value = await api.searchPosVariants(shift.value.id, lookupText.value.trim())
+    candidates.value = await operationsApi.searchPosVariants(shift.value.id, lookupText.value.trim())
     activeCandidate.value = candidates.value.length ? 0 : -1
     searched.value = true
   } catch (reason) {
@@ -195,12 +205,12 @@ function askSale() {
 function closeDialog() { confirmDialog.value?.close() }
 async function sell() {
   const tenderSnapshot = tender.value
-  if (!shift.value || !variant.value?.priceVersionId || !saleKey.value || tenderSnapshot.status !== 'ready' || selling.value) return
+  if (!shift.value || !variant.value?.priceVersionId || !saleKey.value || tenderSnapshot.status !== 'ready' || !canSell.value) return
   closeDialog()
   selling.value = true
   saleError.value = ''
   try {
-    receipt.value = await api.sellPos(shift.value.id, variant.value.id, variant.value.priceVersionId, saleKey.value)
+    receipt.value = await operationsApi.sellPos(shift.value.id, variant.value.id, variant.value.priceVersionId, saleKey.value)
     completedTender.value = { received: tenderSnapshot.received, change: tenderSnapshot.change }
     await nextTick()
     receiptPanel.value?.focus()
@@ -228,7 +238,7 @@ async function sell() {
   }
   selling.value = false
   try {
-    shift.value = await api.currentPosShift()
+    shift.value = await operationsApi.currentPosShift()
   } catch {
     shiftWarning.value = t('Sale recorded. The shift total could not refresh; refresh the page before closing the shift.')
   }
@@ -239,7 +249,7 @@ async function closeShift() {
   closing.value = true
   error.value = ''
   try {
-    const closed = await api.closePosShift(shift.value.id)
+    const closed = await operationsApi.closePosShift(shift.value.id)
     shift.value = undefined
     variant.value = undefined
     receipt.value = undefined
@@ -296,7 +306,7 @@ onMounted(load)
         <p>{{ t('Your active location assignment determines which registers you may use.') }}</p>
       </div>
       <form @submit.prevent="openShift">
-        <p v-if="registers[0]" class="field-help"><strong>{{ t('Work location') }}:</strong> {{ registers[0].locationCode }} · {{ t(registers[0].locationName) }}</p>
+        <p v-if="selectedRegisterInfo" class="field-help"><strong>{{ t('Work location') }}:</strong> {{ selectedRegisterInfo.locationCode }} · {{ t(selectedRegisterInfo.locationName) }}</p>
         <label for="register">{{ t('Register lane') }}</label>
         <select id="register" v-model="selectedRegister" :disabled="opening || registers.length === 0" required>
           <option value="" disabled>{{ t('Select a register') }}</option>
@@ -321,7 +331,7 @@ onMounted(load)
             <form class="sku-search" @submit.prevent="submitLookup">
               <label for="pos-lookup">{{ t(lookupMode === 'scan' ? 'Barcode' : 'Product name, SKU, color, or EU size') }}</label>
               <div>
-                <input id="pos-lookup" ref="lookupInput" v-model="lookupText" name="lookup" autocomplete="off" :maxlength="lookupMode === 'scan' ? 128 : 80" :disabled="lookingUp || selling" aria-describedby="lookup-help" required @input="resetLookupResult" @keydown="handleSearchKeydown" />
+                <input id="pos-lookup" ref="lookupInput" v-model="lookupText" name="lookup" autocomplete="off" :maxlength="lookupMode === 'scan' ? 128 : 80" :disabled="lookingUp || selling" aria-describedby="lookup-help" required @input="editLookup" @keydown="handleSearchKeydown" />
                 <button type="submit" :disabled="lookingUp || selling || !lookupText.trim()">{{ t(lookingUp ? 'Checking…' : lookupMode === 'scan' ? 'Resolve barcode' : 'Search') }}</button>
               </div>
               <p id="lookup-help" class="field-help">{{ t(lookupMode === 'scan' ? 'Scan a barcode and press Enter. Sale never starts automatically.' : 'Search by product name, SKU, color, EU size, or combined text.') }}</p>
@@ -486,7 +496,7 @@ onMounted(load)
   margin-top: .4rem;
 }
 .quick-cash-btn {
-  min-height: 2.2rem;
+  min-height: 44px;
   padding: .25rem .65rem;
   font-size: .82rem;
   font-weight: 750;

@@ -6,18 +6,27 @@ import { locale, messageLabel, setLocale, t } from './i18n'
 import { errorCopy } from './format'
 import { clearPrivateSession, homeFor, refreshSessionRoute, session, SESSION_CHANGE_CHANNEL, SESSION_CHANGE_SOURCE, signOut } from './session'
 import { cartCount, syncCartStorage } from './cart'
+import { canViewNotifications, unreadCount, watchNotificationCount } from './notifications'
+import { syncCheckoutStorage } from './checkout'
 import { canManageStorefront } from './merchandising'
 import ProductComparison from './components/ProductComparison.vue'
 
 const route = useRoute()
 const router = useRouter()
+watchNotificationCount(route)
+const routeViewKey = computed(() => {
+  const account = `${session.generation}:${session.account?.accountId ?? 'guest'}`
+  return route.name === 'fulfillment-detail' || route.name === 'product-management'
+    ? `${account}:${String(route.name)}:${String(route.params.id)}`
+    : account
+})
 let sessionChanges: BroadcastChannel | undefined
 const logoutBusy = ref(false)
 const logoutError = ref('')
 const cartAcknowledged = ref(false)
 const operationsMenu = ref<HTMLDetailsElement>()
 const operationPermissions = new Set([
-  'FULFILL_ORDER', 'POS_SELL', 'REPORT_VIEW', 'INVENTORY_TRANSFER', 'SHIPPING_RATE_MANAGE',
+  'FULFILL_ORDER', 'POS_SELL', 'REPORT_VIEW', 'INVENTORY_TRANSFER', 'SHIPPING_RATE_MANAGE', 'ORDER_CANCEL', 'PAYMENT_RECONCILE',
   'PROMOTION_MANAGE', 'CATALOG_MANAGE', 'STOREFRONT_MANAGE', 'STAFF_MANAGE_SCOPED', 'IDENTITY_MANAGE',
 ])
 const showOperations = computed(() => session.account?.permissions.some(permission => operationPermissions.has(permission)) ?? false)
@@ -37,7 +46,10 @@ async function reloadSession() {
 }
 async function logout() {
   logoutBusy.value = true; logoutError.value = ''
-  try { await router.replace(await signOut()) }
+  try {
+    const destination = await signOut()
+    if (destination) await router.replace(destination)
+  }
   catch (error) { logoutError.value = errorCopy(error) }
   finally { logoutBusy.value = false }
 }
@@ -49,12 +61,14 @@ function endSession() {
 onMounted(() => {
   window.addEventListener(SESSION_ENDED_EVENT, endSession)
   window.addEventListener('storage', syncCartStorage)
+  window.addEventListener('storage', syncCheckoutStorage)
   sessionChanges = new BroadcastChannel(SESSION_CHANGE_CHANNEL)
   sessionChanges.onmessage = event => { if (event.data?.source !== SESSION_CHANGE_SOURCE) reloadSession() }
 })
 onBeforeUnmount(() => {
   window.removeEventListener(SESSION_ENDED_EVENT, endSession)
   window.removeEventListener('storage', syncCartStorage)
+  window.removeEventListener('storage', syncCheckoutStorage)
   sessionChanges?.close()
   clearTimeout(cartAcknowledgementTimer)
 })
@@ -70,7 +84,7 @@ onBeforeUnmount(() => {
       <div class="account-controls">
         <nav class="store-nav" :aria-label="t('Store')">
           <RouterLink to="/">{{ t('Store') }}</RouterLink>
-          <RouterLink to="/promotions">{{ t('Offers') }}</RouterLink>
+          <RouterLink to="/promotions" :class="{ 'router-link-active': route.path.startsWith('/promotions') }">{{ t('Offers') }}</RouterLink>
           <RouterLink to="/cart">{{ t('Cart') }}<span v-if="cartCount" class="cart-count" :class="{ acknowledged: cartAcknowledged }" :aria-label="t('Cart items')">{{ cartCount }}</span></RouterLink>
           <RouterLink v-if="session.account?.permissions.includes('ORDER_PLACE')" to="/orders">{{ t('My Orders') }}</RouterLink>
           <RouterLink v-if="session.account?.permissions.includes('ORDER_PLACE')" to="/account/vouchers">{{ t('My Vouchers') }}</RouterLink>
@@ -78,9 +92,10 @@ onBeforeUnmount(() => {
         <details v-if="showOperations" ref="operationsMenu" class="operations-menu" :class="{ 'is-current': route.path.startsWith('/operations/') }">
           <summary>{{ t('Operations') }}</summary>
           <nav :aria-label="t('Operations')">
-            <RouterLink v-if="session.account?.permissions.includes('FULFILL_ORDER')" to="/operations/fulfillments">{{ t('Fulfillment') }}</RouterLink>
+            <RouterLink v-if="session.account?.permissions.some(p => p === 'FULFILL_ORDER' || p === 'POS_SELL')" to="/operations/fulfillments">{{ t('Fulfillment') }}</RouterLink>
             <RouterLink v-if="session.account?.permissions.includes('POS_SELL')" to="/operations/pos">{{ t('POS') }}</RouterLink>
             <RouterLink v-if="session.account?.permissions.includes('REPORT_VIEW')" to="/operations/reports">{{ t('Reports') }}</RouterLink>
+            <RouterLink v-if="session.account?.permissions.some(permission => ['ORDER_CANCEL', 'PAYMENT_RECONCILE'].includes(permission))" to="/operations/refunds">{{ t('Refund operations') }}</RouterLink>
             <RouterLink v-if="session.account?.permissions.includes('INVENTORY_TRANSFER')" to="/operations/inventory/transfers">{{ t('Inventory transfers') }}</RouterLink>
             <RouterLink v-if="session.account?.permissions.includes('SHIPPING_RATE_MANAGE')" to="/operations/shipping">{{ t('Shipping rates') }}</RouterLink>
             <RouterLink v-if="session.account?.permissions.includes('PROMOTION_MANAGE')" to="/operations/promotions">{{ t('Promotions') }}</RouterLink>
@@ -90,6 +105,13 @@ onBeforeUnmount(() => {
             <RouterLink v-if="session.account?.permissions.some(permission => ['STAFF_MANAGE_SCOPED', 'IDENTITY_MANAGE'].includes(permission))" to="/operations/people">{{ t('People & Access') }}</RouterLink>
           </nav>
         </details>
+        <RouterLink v-if="canViewNotifications" to="/notifications" class="notification-bell"
+          :aria-label="unreadCount ? t('Notifications, {count} unread', { count: unreadCount }) : t('Notifications')">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0"/>
+          </svg>
+          <span v-if="unreadCount" class="cart-count" aria-hidden="true">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
+        </RouterLink>
         <div class="locale-switch" :aria-label="t('Choose language')">
           <button type="button" :aria-pressed="locale === 'vi-VN'" @click="setLocale('vi-VN')">VI</button><span aria-hidden="true">/</span><button type="button" :aria-pressed="locale === 'en'" @click="setLocale('en')">EN</button>
         </div>
@@ -105,8 +127,21 @@ onBeforeUnmount(() => {
         <p>{{ t('We could not check your session. Retry when the server is ready.') }}</p>
         <button class="text-button" type="button" @click="reloadSession">{{ t('Retry') }}</button>
       </section>
-      <RouterView v-else :key="`${session.generation}:${session.account?.accountId ?? 'guest'}`" />
+      <RouterView v-else :key="routeViewKey" />
       <ProductComparison v-if="!route.path.startsWith('/operations/') && (route.path === '/' || route.path.startsWith('/products/'))" />
     </main>
+    <footer v-if="!route.path.startsWith('/operations/')" class="site-footer">
+      <div class="site-footer-brand">
+        <strong>Shoe Commerce</strong>
+        <p class="site-footer-support">{{ t('Support: {phone} · {email} ({hours})', { phone: '1900 636 820', email: 'support@shoecommerce.vn', hours: '08:30–21:00' }) }}</p>
+      </div>
+      <nav class="site-footer-nav" :aria-label="t('Footer navigation')">
+        <RouterLink to="/">{{ t('Store') }}</RouterLink>
+        <RouterLink to="/promotions">{{ t('Offers') }}</RouterLink>
+        <RouterLink to="/cart">{{ t('Cart') }}</RouterLink>
+        <RouterLink v-if="session.account?.permissions.includes('ORDER_PLACE')" to="/orders">{{ t('My Orders') }}</RouterLink>
+        <RouterLink v-if="session.account?.permissions.includes('ORDER_PLACE')" to="/account/vouchers">{{ t('My Vouchers') }}</RouterLink>
+      </nav>
+    </footer>
   </div>
 </template>

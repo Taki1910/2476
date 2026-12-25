@@ -31,7 +31,8 @@ describe('application router', () => {
   it('loads every page on demand and resolves a renderable Vue component', async () => {
     const routes = mocks.createRouter.mock.calls[0]![0].routes
     const pages = routes.filter(route => 'component' in route && route.component)
-    expect(pages).toHaveLength(24)
+    expect(pages).toHaveLength(26)
+    expect(pages.find(page => page.path === '/notifications')?.meta).toMatchObject({ requiresAuth: true, permission: 'ORDER_PLACE' })
     await Promise.all(pages.map(async route => {
       expect(typeof route.component, route.path).toBe('function')
       const page = await (route.component as () => Promise<{ default: { ssrRender: unknown } }>)()
@@ -41,5 +42,10 @@ describe('application router', () => {
 
   it('uses the tested storefront scroll behavior', () => {
     expect(mocks.createRouter.mock.calls[0]?.[0].scrollBehavior).toBe(storefrontScrollBehavior)
+  })
+
+  it('allows a finance role to enter refund operations independently of fulfillment', () => {
+    const route = mocks.createRouter.mock.calls[0]![0].routes.find(entry => entry.name === 'refund-operations')
+    expect(route?.meta).toEqual({ requiresAuth: true, permissions: ['ORDER_CANCEL', 'PAYMENT_RECONCILE'] })
   })
 })

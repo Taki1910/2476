@@ -17,7 +17,7 @@ describe('storefront scroll restoration', () => {
 
   it('restores browser history, honors hashes, and resets new navigation', () => {
     expect(storefrontScrollBehavior(route(), route(), { left: 12, top: 480 })).toEqual({ left: 12, top: 480 })
-    expect(storefrontScrollBehavior(route('#product-search'), route(), null)).toEqual({ el: '#product-search', top: 16 })
+    expect(storefrontScrollBehavior(route('#product-search'), route(), null)).toEqual({ el: '#product-search', top: 104 })
     expect(storefrontScrollBehavior(route(), route(), null)).toEqual({ top: 0 })
   })
 

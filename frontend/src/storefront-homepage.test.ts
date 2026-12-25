@@ -116,6 +116,18 @@ describe('published customer homepage', () => {
     expect(withoutHero.indexOf('Discovery links')).toBeLessThan(withoutHero.indexOf('Collection EN'))
   })
 
+  it('links the three-way campaign to its next collection and names each activity', async () => {
+    const hero = { ...section('HERO_BANNER', 'Three ways', 0), media: { key: 'THREE_WAYS_HOME' as const, url: '/products/three-ways-home.jpg' } }
+    const collection = section('PRODUCT_COLLECTION', 'Campaign collection', 1)
+    setLocale('vi-VN')
+    const html = await render({ homepage: homepage([hero, collection]), loading: false, failed: false })
+    expect(html).toContain(`href="#storefront-section-${collection.sectionId}"`)
+    expect(html).toContain(`id="storefront-section-${collection.sectionId}"`)
+    expect(html).toContain('Xem bộ sưu tập nổi bật')
+    expect(html).toContain('Chạy sân điền kinh')
+    expect(await render({ homepage: homepage([hero]), loading: false, failed: false })).not.toContain('storefront-featured-link')
+  })
+
   it('eager-loads only the first managed visual', async () => {
     const html = await render({ homepage: homepage([
       section('HERO_BANNER', 'Hero', 0),

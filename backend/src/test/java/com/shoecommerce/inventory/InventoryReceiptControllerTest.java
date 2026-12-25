@@ -1,11 +1,13 @@
 package com.shoecommerce.inventory;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import com.shoecommerce.identity.SessionPrincipal;
 
@@ -33,7 +35,7 @@ class InventoryReceiptControllerTest {
         private boolean created;
 
         private FakeReceiptService() {
-            super(null, null, null, null, null, null, null, null);
+            super(null, null, null, null, null, null, null, null, null, mock(PlatformTransactionManager.class));
         }
 
         @Override

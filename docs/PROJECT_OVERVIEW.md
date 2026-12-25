@@ -8,7 +8,7 @@
 - Governance source: root `AGENTS.md`
 - Critical review inputs: `ARCHITECTURE_REVIEW_V1.md` and
   `ARCHITECTURE_REVIEW_V1_1.md`
-- Legacy role: reference only; `QLCHGiay/` is not the new application
+- Legacy role: reference only; the old app is kept separately at `../QLCHGiay/`
 - Implementation status: historical Core MVP and subsequent A–C3/S1 source are
   tracked in [CURRENT_BASELINE](CURRENT_BASELINE.md), including full working-tree
   identity and current remediation gates. The pre-remediation source has V1–V26.

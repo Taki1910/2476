@@ -1,8 +1,11 @@
 package com.shoecommerce.catalog;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
+import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -33,14 +36,13 @@ public class StorefrontCatalogService {
         this.checkoutExpiry = checkoutExpiry;
     }
 
-    @Transactional(readOnly = true)
     public List<ProductSummary> browse() {
         return browse(null);
     }
 
     @Transactional(readOnly = true)
     public Set<UUID> currentProductIds() {
-        Timestamp at = Timestamp.from(clock.instant());
+        LocalDateTime at = utc(clock.instant());
         return Set.copyOf(jdbc.query("""
                 SELECT DISTINCT products.public_id
                 FROM catalog_product products
@@ -52,12 +54,11 @@ public class StorefrontCatalogService {
                 """, (rs, row) -> rs.getObject(1, UUID.class), at, at));
     }
 
-    @Transactional(readOnly = true)
     public List<ProductSummary> browse(String query) {
-        normalizeExpiredCheckoutHolds(null);
+        checkoutExpiry.expireRelevant(null);
         String search = query == null ? "" : query.trim();
         if (search.length() > 80) throw new IllegalArgumentException("Search query is too long");
-        Timestamp at = Timestamp.from(clock.instant());
+        LocalDateTime at = utc(clock.instant());
         String filter = search.isBlank() ? "" : """
                       AND (CHARINDEX(?, LOWER(products.name)) > 0
                            OR CHARINDEX(?, LOWER(variants.sku)) > 0
@@ -114,28 +115,68 @@ public class StorefrontCatalogService {
                          cut_profile, primary_sole_profile, fit_tendency, width_profile
                 ORDER BY merchandising_rank, name, product_public_id
                 """;
-        return jdbc.query(sql, (rs, row) -> new ProductSummary(
-                        UUID.fromString(rs.getString("product_public_id")),
-                        rs.getString("name"),
-                        rs.getString("category"),
-                        rs.getString("collection"),
-                        rs.getBoolean("featured"),
-                        rs.getBoolean("new_arrival"),
-                        rs.getBoolean("campaign_eligible"),
-                        rs.getInt("merchandising_rank"),
-                        rs.getString("hero_image"),
-                        rs.getString("primary_image"),
-                        rs.getLong("variant_count"),
-                        rs.getLong("available_variant_count"),
-                        rs.getLong("from_amount"),
-                        presentation(rs.getString("summary_vi"), rs.getString("summary_en")),
-                        evidence(rs.getString("intended_use"), rs.getString("primary_surface"),
-                                rs.getString("upper_construction"), rs.getString("cut_profile"),
-                                rs.getString("primary_sole_profile")),
-                        fitSummary(rs.getString("fit_tendency"), rs.getString("width_profile"))), parameters.toArray());
+        Map<UUID, List<String>> sizesByProduct = availableSizesByProduct(at);
+        Map<UUID, ActiveItemRule> promotionsByProduct = activeItemPromotions(at, null);
+        return jdbc.query(sql, (rs, row) -> {
+                        UUID productId = UUID.fromString(rs.getString("product_public_id"));
+                        long fromAmount = rs.getLong("from_amount");
+                        return new ProductSummary(
+                                productId,
+                                rs.getString("name"),
+                                rs.getString("category"),
+                                rs.getString("collection"),
+                                rs.getBoolean("featured"),
+                                rs.getBoolean("new_arrival"),
+                                rs.getBoolean("campaign_eligible"),
+                                rs.getInt("merchandising_rank"),
+                                rs.getString("hero_image"),
+                                rs.getString("primary_image"),
+                                rs.getLong("variant_count"),
+                                rs.getLong("available_variant_count"),
+                                fromAmount,
+                                presentation(rs.getString("summary_vi"), rs.getString("summary_en")),
+                                evidence(rs.getString("intended_use"), rs.getString("primary_surface"),
+                                        rs.getString("upper_construction"), rs.getString("cut_profile"),
+                                        rs.getString("primary_sole_profile")),
+                                fitSummary(rs.getString("fit_tendency"), rs.getString("width_profile")),
+                                sizesByProduct.getOrDefault(productId, List.of()),
+                                activePromotionFor(promotionsByProduct.get(productId), fromAmount));
+                }, parameters.toArray());
     }
 
-    @Transactional(readOnly = true)
+    public List<StylingCandidate> stylingCandidates(UUID excludedProductId) {
+        checkoutExpiry.expireRelevant(null);
+        LocalDateTime at = utc(clock.instant());
+        return jdbc.query("""
+                SELECT TOP (12) products.public_id, products.name, products.category, stats.from_amount,
+                       COALESCE(products.primary_image, products.hero_image) AS image
+                FROM catalog_product products
+                CROSS APPLY (
+                    SELECT MIN(prices.amount) AS from_amount, MAX(stock.available) AS available
+                    FROM catalog_product_variant variants
+                    JOIN pricing_variant_price prices ON prices.variant_id = variants.id
+                    OUTER APPLY (
+                        SELECT TOP (1) 1 AS available
+                        FROM inventory_balance balances
+                        JOIN org_location locations ON locations.id = balances.location_id
+                        JOIN org_branch branches ON branches.id = locations.branch_id
+                        WHERE balances.variant_id = variants.id
+                          AND locations.enabled = 1 AND branches.enabled = 1
+                          AND balances.on_hand > balances.reserved
+                    ) stock
+                    WHERE variants.product_id = products.id
+                      AND variants.lifecycle_status = 'PUBLISHED'
+                      AND prices.valid_from <= ?
+                      AND (prices.valid_to IS NULL OR prices.valid_to > ?)
+                ) stats
+                WHERE products.public_id <> ? AND stats.available = 1
+                ORDER BY products.merchandising_rank, products.name, products.public_id
+                """, (rs, row) -> new StylingCandidate(rs.getObject("public_id", UUID.class), rs.getString("name"),
+                rs.getString("category"), rs.getLong("from_amount"), rs.getString("image")), at, at, excludedProductId);
+    }
+
+    public record StylingCandidate(UUID id, String name, String category, long fromAmount, String image) { }
+
     public DiscoveryResponse discover(String query) {
         String search = query == null ? "" : query.trim();
         if (search.length() > 80) throw new IllegalArgumentException("Search query is too long");
@@ -143,16 +184,49 @@ public class StorefrontCatalogService {
         Map<UUID, ProductSummary> byId = products.stream().collect(Collectors.toMap(ProductSummary::id,
                 product -> product, (first, ignored) -> first, LinkedHashMap::new));
         CatalogDiscovery.QueryIntent intent = CatalogDiscovery.interpret(search);
-        CatalogDiscovery.Outcome outcome = CatalogDiscovery.rank(intent, discoveryDocuments());
+        CatalogDiscovery.Outcome outcome = CatalogDiscovery.rank(intent, discoveryDocuments(byId));
         return new DiscoveryResponse(search, summaries(outcome.resultIds(), byId),
                 summaries(outcome.suggestionIds(), byId), new InterpretedQuery(intent.colorFamilies(),
-                        intent.categories(), intent.maximumPrice(), intent.sku() != null));
+                        intent.categories(), intent.maximumPrice(), intent.sku() != null, intent.sizes()));
     }
 
-    @Transactional(readOnly = true)
+    public List<BranchAvailability> branches(UUID productId, UUID variantId) {
+        checkoutExpiry.expireForVariant(variantId);
+        Instant now = clock.instant();
+        LocalDateTime at = utc(now);
+        return jdbc.query("""
+                SELECT b.public_id, b.name, b.opens_at, b.closes_at,
+                       CASE WHEN EXISTS (
+                           SELECT 1 FROM inventory_balance i
+                           JOIN org_location l ON l.id = i.location_id
+                           WHERE l.branch_id = b.id AND l.enabled = 1 AND l.show_branch_stock = 1
+                             AND i.variant_id = v.id AND i.on_hand > i.reserved
+                       ) THEN 1 ELSE 0 END AS available
+                FROM catalog_product_variant v
+                JOIN catalog_product p ON p.id = v.product_id
+                LEFT JOIN org_branch b ON b.enabled = 1
+                     AND EXISTS (SELECT 1 FROM org_location floor
+                                 WHERE floor.branch_id = b.id AND floor.enabled = 1 AND floor.show_branch_stock = 1)
+                WHERE p.public_id = ? AND v.public_id = ? AND v.lifecycle_status = 'PUBLISHED'
+                  AND EXISTS (SELECT 1 FROM pricing_variant_price price WHERE price.variant_id = v.id
+                              AND price.valid_from <= ? AND (price.valid_to IS NULL OR price.valid_to > ?))
+                ORDER BY b.name, b.public_id
+                """, rs -> {
+                    if (!rs.next()) throw new ResourceNotFoundException("STOREFRONT_VARIANT_NOT_FOUND", "Variant not found.");
+                    List<BranchAvailability> result = new ArrayList<>();
+                    do {
+                        UUID branchId = rs.getObject("public_id", UUID.class);
+                        if (branchId != null) result.add(BranchAvailability.at(branchId, rs.getString("name"),
+                                rs.getBoolean("available"), rs.getTime("opens_at").toLocalTime(),
+                                rs.getTime("closes_at").toLocalTime(), now));
+                    } while (rs.next());
+                    return result;
+                }, productId, variantId, at, at);
+    }
+
     public ProductDetail detail(UUID productId) {
-        normalizeExpiredCheckoutHolds(productId);
-        Timestamp at = Timestamp.from(clock.instant());
+        checkoutExpiry.expireRelevant(productId);
+        LocalDateTime at = utc(clock.instant());
         List<VariantView> variants = jdbc.query("""
                 SELECT products.public_id AS product_public_id, products.name,
                        variants.public_id AS variant_public_id, variants.sku, variants.size, variants.color,
@@ -231,11 +305,42 @@ public class StorefrontCatalogService {
         }
 
         FitGuidance fitGuidance = fitGuidance(productId, variants, metadata.fitSupported());
+        FitSummary resolvedFitSummary = fitGuidance != null
+                ? new FitSummary(fitGuidance.fitTendency(), fitGuidance.widthProfile())
+                : fitSummary(productId);
+        ActivePromotion activePromotion = activePromotionFor(activeItemPromotions(at, productId).get(productId), pricing.minimumAmount());
         return new ProductDetail(productId, metadata.name(), metadata.category(), metadata.collection(),
                 metadata.featured(), metadata.newArrival(), metadata.campaignEligible(),
                 metadata.merchandisingRank(), metadata.heroImage(), metadata.primaryImage(), metadata.fitSupported(), variants,
                 ProductOptionProjector.project(variants), pricing, List.copyOf(media), fitGuidance,
-                metadata.presentation(), metadata.evidence(), fitSummary(productId));
+                metadata.presentation(), metadata.evidence(), resolvedFitSummary, activePromotion);
+    }
+
+    @Transactional(readOnly = true)
+    public ShippingBenefit shippingBenefits() {
+        LocalDateTime at = utc(clock.instant());
+        List<ShippingBenefit> rows = jdbc.query("""
+                SELECT TOP 1 p.minimum_spend_amount, p.name
+                FROM promotion p
+                JOIN promotion_family f ON f.public_id = p.family_public_id
+                WHERE f.acquisition_mode = 'AUTOMATIC'
+                  AND p.layer = 'SHIPPING'
+                  AND p.effect_type = 'FREE_SHIPPING'
+                  AND p.status = 'PUBLISHED'
+                  AND p.valid_from <= ?
+                  AND (p.valid_to IS NULL OR p.valid_to > ?)
+                  AND (p.global_usage_limit IS NULL OR (
+                      SELECT COUNT_BIG(*) FROM promotion_redemption r
+                      WHERE r.promotion_revision_public_id = p.public_id
+                        AND r.status IN ('RESERVED', 'REDEEMED')
+                  ) < p.global_usage_limit)
+                ORDER BY p.priority DESC, p.public_id ASC
+                """, (rs, row) -> {
+                    long min = rs.getLong(1);
+                    Long threshold = rs.wasNull() ? 0L : min;
+                    return new ShippingBenefit(threshold, rs.getString(2));
+                }, at, at);
+        return rows.isEmpty() ? new ShippingBenefit(null, null) : rows.getFirst();
     }
 
     @Transactional(readOnly = true)
@@ -262,7 +367,6 @@ public class StorefrontCatalogService {
                         (first, ignored) -> first, LinkedHashMap::new));
     }
 
-    @Transactional(readOnly = true)
     public HeroCarousel hero() {
         return new HeroCarousel(browse().stream()
                 .map(product -> new HeroProduct(product.id(), product.name(), product.category(), product.collection(),
@@ -270,19 +374,56 @@ public class StorefrontCatalogService {
                 .toList());
     }
 
+    public record ActivePromotion(String name, String effectType, BigDecimal percentageValue,
+            Long fixedAmount, long discountedFromAmount) { }
+    public record ShippingBenefit(Long freeShippingThreshold, String promotionName) { }
     public record ProductSummary(UUID id, String name, String category, String collection, boolean featured,
             boolean newArrival, boolean campaignEligible, int merchandisingRank, String heroImage,
             String primaryImage, long variantCount, long availableVariantCount, long fromAmount,
-            ProductPresentation presentation, ProductEvidence evidence, FitSummary fitSummary) { }
+            ProductPresentation presentation, ProductEvidence evidence, FitSummary fitSummary,
+            List<String> availableSizes, ActivePromotion activePromotion) {
+        public ProductSummary(UUID id, String name, String category, String collection, boolean featured,
+                boolean newArrival, boolean campaignEligible, int merchandisingRank, String heroImage,
+                String primaryImage, long variantCount, long availableVariantCount, long fromAmount,
+                ProductPresentation presentation, ProductEvidence evidence, FitSummary fitSummary,
+                List<String> availableSizes) {
+            this(id, name, category, collection, featured, newArrival, campaignEligible, merchandisingRank,
+                    heroImage, primaryImage, variantCount, availableVariantCount, fromAmount,
+                    presentation, evidence, fitSummary, availableSizes, null);
+        }
+        public ProductSummary(UUID id, String name, String category, String collection, boolean featured,
+                boolean newArrival, boolean campaignEligible, int merchandisingRank, String heroImage,
+                String primaryImage, long variantCount, long availableVariantCount, long fromAmount,
+                ProductPresentation presentation, ProductEvidence evidence, FitSummary fitSummary) {
+            this(id, name, category, collection, featured, newArrival, campaignEligible, merchandisingRank,
+                    heroImage, primaryImage, variantCount, availableVariantCount, fromAmount,
+                    presentation, evidence, fitSummary, List.of(), null);
+        }
+    }
     public record ProductDetail(UUID id, String name, String category, String collection, boolean featured,
             boolean newArrival, boolean campaignEligible, int merchandisingRank, String heroImage,
             String primaryImage, boolean fitSupported, List<VariantView> variants, List<ColorOption> options,
             PriceSummary pricing, List<MediaView> media, FitGuidance fitGuidance,
-            ProductPresentation presentation, ProductEvidence evidence, FitSummary fitSummary) { }
+            ProductPresentation presentation, ProductEvidence evidence, FitSummary fitSummary,
+            ActivePromotion activePromotion) {
+        public ProductDetail(UUID id, String name, String category, String collection, boolean featured,
+                boolean newArrival, boolean campaignEligible, int merchandisingRank, String heroImage,
+                String primaryImage, boolean fitSupported, List<VariantView> variants, List<ColorOption> options,
+                PriceSummary pricing, List<MediaView> media, FitGuidance fitGuidance,
+                ProductPresentation presentation, ProductEvidence evidence, FitSummary fitSummary) {
+            this(id, name, category, collection, featured, newArrival, campaignEligible, merchandisingRank,
+                    heroImage, primaryImage, fitSupported, variants, options, pricing, media, fitGuidance,
+                    presentation, evidence, fitSummary, null);
+        }
+    }
     public record DiscoveryResponse(String query, List<ProductSummary> results, List<ProductSummary> suggestions,
             InterpretedQuery interpreted) { }
     public record InterpretedQuery(Set<String> colors, Set<String> categories, Long maximumPrice,
-            boolean skuLookup) { }
+            boolean skuLookup, Set<String> sizes) {
+        public InterpretedQuery(Set<String> colors, Set<String> categories, Long maximumPrice, boolean skuLookup) {
+            this(colors, categories, maximumPrice, skuLookup, Set.of());
+        }
+    }
     public record ColorOption(String color, List<SizeOption> sizes) { }
     public record SizeOption(String size, UUID variantId, String sku, String availability, Long amount,
             List<String> availableAlternativeColors) { }
@@ -305,16 +446,93 @@ public class StorefrontCatalogService {
             ProductEvidence evidence) { }
     private record FitProfileRow(long id, String sizeSystem, String fitTendency, String widthProfile) { }
     private record FitSummaryRow(UUID productId, FitSummary fit) { }
+    private record ActiveItemRule(String name, String effectType, BigDecimal percentageValue, Long fixedAmount) { }
     private record DiscoveryRow(UUID productId, String name, String category, String collection, String color,
-            String sku, String intendedUse, String primarySurface, String upperConstruction,
+            String size, String sku, String intendedUse, String primarySurface, String upperConstruction,
             String cutProfile, String primarySoleProfile, long amount, boolean available,
             int merchandisingRank) { }
 
-    private List<CatalogDiscovery.SearchDocument> discoveryDocuments() {
-        Timestamp at = Timestamp.from(clock.instant());
+    private Map<UUID, ActiveItemRule> activeItemPromotions(LocalDateTime at, UUID productId) {
+        record Row(UUID productId, ActiveItemRule rule) { }
+        String limit = productId == null ? "" : "TOP (1) ";
+        String productFilter = productId == null ? "" : "AND s.product_public_id = ?";
+        Object[] arguments = productId == null ? new Object[] { at, at } : new Object[] { at, at, productId };
+        List<Row> rows = jdbc.query("""
+                SELECT %ss.product_public_id, p.name, p.effect_type, p.percentage_value, p.fixed_amount
+                FROM promotion p
+                JOIN promotion_family f ON f.public_id = p.family_public_id
+                JOIN promotion_product_scope s ON s.promotion_id = p.id
+                WHERE f.acquisition_mode = 'AUTOMATIC'
+                  AND p.layer = 'ITEM'
+                  AND p.status = 'PUBLISHED'
+                  AND p.valid_from <= ?
+                  AND (p.valid_to IS NULL OR p.valid_to > ?)
+                  AND p.effect_type IN ('ITEM_PERCENT', 'ITEM_FIXED')
+                  AND (p.buy_quantity IS NULL OR p.buy_quantity <= 1)
+                  AND (p.minimum_spend_amount IS NULL OR p.minimum_spend_amount = 0)
+                  AND (p.global_usage_limit IS NULL OR (
+                      SELECT COUNT_BIG(*) FROM promotion_redemption r
+                      WHERE r.promotion_revision_public_id = p.public_id
+                        AND r.status IN ('RESERVED', 'REDEEMED')
+                  ) < p.global_usage_limit)
+                  %s
+                ORDER BY p.priority DESC, p.public_id ASC
+                """.formatted(limit, productFilter), (rs, row) -> {
+                    long fixed = rs.getLong(5);
+                    Long fixedAmount = rs.wasNull() ? null : fixed;
+                    return new Row(UUID.fromString(rs.getString(1)),
+                            new ActiveItemRule(rs.getString(2), rs.getString(3), rs.getBigDecimal(4), fixedAmount));
+                }, arguments);
+        return rows.stream().collect(Collectors.toMap(Row::productId, Row::rule,
+                (first, ignored) -> first, LinkedHashMap::new));
+    }
+
+    private static ActivePromotion activePromotionFor(ActiveItemRule rule, long fromAmount) {
+        if (rule == null || fromAmount <= 0) return null;
+        long discounted = fromAmount;
+        if ("ITEM_PERCENT".equals(rule.effectType()) && rule.percentageValue() != null) {
+            long discount = BigDecimal.valueOf(fromAmount).multiply(rule.percentageValue())
+                    .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP).longValue();
+            discounted = Math.max(0L, fromAmount - discount);
+        } else if ("ITEM_FIXED".equals(rule.effectType()) && rule.fixedAmount() != null) {
+            discounted = Math.max(0L, fromAmount - rule.fixedAmount());
+        }
+        return discounted < fromAmount
+                ? new ActivePromotion(rule.name(), rule.effectType(), rule.percentageValue(), rule.fixedAmount(), discounted)
+                : null;
+    }
+
+    private Map<UUID, List<String>> availableSizesByProduct(LocalDateTime at) {
+        record SizeRow(UUID productId, String size) { }
+        List<SizeRow> rows = jdbc.query("""
+                SELECT DISTINCT products.public_id, variants.size, variants.normalized_size
+                FROM catalog_product products
+                JOIN catalog_product_variant variants ON variants.product_id = products.id
+                JOIN pricing_variant_price prices ON prices.variant_id = variants.id
+                WHERE variants.lifecycle_status = 'PUBLISHED'
+                  AND prices.valid_from <= ?
+                  AND (prices.valid_to IS NULL OR prices.valid_to > ?)
+                  AND EXISTS (
+                      SELECT 1
+                      FROM inventory_balance balances
+                      JOIN org_location locations ON locations.id = balances.location_id
+                      JOIN org_branch branches ON branches.id = locations.branch_id
+                      WHERE balances.variant_id = variants.id
+                        AND locations.enabled = 1 AND branches.enabled = 1
+                        AND balances.on_hand > balances.reserved
+                  )
+                ORDER BY products.public_id, variants.normalized_size, variants.size
+                """, (rs, row) -> new SizeRow(UUID.fromString(rs.getString(1)), rs.getString(2)), at, at);
+        return rows.stream().collect(Collectors.groupingBy(SizeRow::productId, LinkedHashMap::new,
+                Collectors.mapping(SizeRow::size,
+                        Collectors.collectingAndThen(Collectors.toCollection(LinkedHashSet::new), List::copyOf))));
+    }
+
+    private List<CatalogDiscovery.SearchDocument> discoveryDocuments(Map<UUID, ProductSummary> byId) {
+        LocalDateTime at = utc(clock.instant());
         List<DiscoveryRow> rows = jdbc.query("""
                 SELECT products.public_id, products.name, products.category, products.collection,
-                       variants.color, variants.sku, products.intended_use, products.primary_surface,
+                       variants.color, variants.size, variants.sku, products.intended_use, products.primary_surface,
                        products.upper_construction, products.cut_profile, products.primary_sole_profile,
                        prices.amount,
                        CASE WHEN EXISTS (
@@ -336,7 +554,8 @@ public class StorefrontCatalogService {
                 """, (rs, row) -> new DiscoveryRow(rs.getObject(1, UUID.class), rs.getString(2),
                         rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
                         rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10),
-                        rs.getString(11), rs.getLong(12), rs.getBoolean(13), rs.getInt(14)), at, at);
+                        rs.getString(11), rs.getString(12), rs.getLong(13), rs.getBoolean(14),
+                        rs.getInt(15)), at, at);
         return rows.stream().collect(Collectors.groupingBy(DiscoveryRow::productId, LinkedHashMap::new,
                 Collectors.toList())).values().stream().map(group -> {
                     DiscoveryRow first = group.getFirst();
@@ -346,12 +565,19 @@ public class StorefrontCatalogService {
                         add(attributes, row.upperConstruction()); add(attributes, row.cutProfile());
                         add(attributes, row.primarySoleProfile());
                     });
+                    Set<String> availableSizes = group.stream().filter(DiscoveryRow::available)
+                            .map(DiscoveryRow::size).collect(Collectors.toCollection(LinkedHashSet::new));
+                    long rawFrom = group.stream().mapToLong(DiscoveryRow::amount).min().orElseThrow();
+                    ProductSummary summary = byId.get(first.productId());
+                    long effectiveFrom = summary != null && summary.activePromotion() != null
+                            ? Math.min(rawFrom, summary.activePromotion().discountedFromAmount())
+                            : rawFrom;
                     return new CatalogDiscovery.SearchDocument(first.productId(), first.name(), first.category(),
                             first.collection(), group.stream().map(DiscoveryRow::color)
                                     .collect(Collectors.toCollection(LinkedHashSet::new)),
                             group.stream().map(DiscoveryRow::sku)
                                     .collect(Collectors.toCollection(LinkedHashSet::new)),
-                            attributes, group.stream().mapToLong(DiscoveryRow::amount).min().orElseThrow(),
+                            attributes, availableSizes, effectiveFrom,
                             group.stream().filter(DiscoveryRow::available).count(), first.merchandisingRank());
                 }).toList();
     }
@@ -431,24 +657,7 @@ public class StorefrontCatalogService {
         return value == null ? null : Enum.valueOf(type, value);
     }
 
-    private void normalizeExpiredCheckoutHolds(UUID productId) {
-        String productFilter = productId == null ? "" : " AND products.public_id = ?";
-        Object[] parameters = productId == null
-                ? new Object[] { Timestamp.from(clock.instant()) }
-                : new Object[] { Timestamp.from(clock.instant()), productId };
-        List<UUID> variants = jdbc.query("""
-                SELECT DISTINCT variants.public_id
-                FROM inventory_reservation reservations
-                JOIN commerce_order_item items ON items.reservation_public_id = reservations.public_id
-                JOIN commerce_order orders ON orders.id = items.order_id
-                JOIN catalog_product_variant variants ON variants.id = reservations.variant_id
-                JOIN catalog_product products ON products.id = variants.product_id
-                WHERE reservations.status = 'ADOPTED'
-                  AND reservations.expires_at <= ?
-                  AND orders.status = 'PENDING_PAYMENT'
-                  AND (orders.price_quote_public_id IS NOT NULL OR orders.cart_quote_public_id IS NOT NULL)
-                  AND variants.lifecycle_status = 'PUBLISHED'
-                """ + productFilter, (rs, row) -> UUID.fromString(rs.getString(1)), parameters);
-        variants.forEach(checkoutExpiry::expireForVariant);
+    private static LocalDateTime utc(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 }

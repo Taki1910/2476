@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { activateCart, addToCart, cart, cartCount, changedQuoteItems, removeFromCart, removePurchasedItems, restoreCart, setCartQuantity, syncCartStorage } from './cart'
+import { activateCart, addToCart, cart, cartCount, changedQuoteItems, removeFromCart, removePurchasedItems, restoreCart, restoreCartItem, setCartQuantity, syncCartStorage } from './cart'
 import { normalizeCartDemand, type CartQuote } from './api'
 import { session } from './session'
 
@@ -139,6 +139,20 @@ describe('multi-item display cart', () => {
     removeFromCart(B)
     expect(cart.items).toEqual([{ ...item, quantity: 4 }])
     expect(JSON.parse(values.get('shoe-commerce:cart:v2:guest')!).items).toEqual(cart.items)
+  })
+  it('restores a removed line at its original index and caps merged quantity', () => {
+    addToCart(item); addToCart({ ...item, variantId: B })
+    setCartQuantity(A, 3)
+    const removed = { ...cart.items[0] }
+    removeFromCart(A)
+    expect(cart.items.map(line => line.variantId)).toEqual([B])
+    expect(restoreCartItem(removed, 0)).toBe('restored')
+    expect(cart.items.map(line => ({ variantId: line.variantId, quantity: line.quantity }))).toEqual([
+      { variantId: A, quantity: 3 },
+      { variantId: B, quantity: 1 },
+    ])
+    expect(restoreCartItem({ ...removed, quantity: 9 })).toBe('restored')
+    expect(cart.items[0].quantity).toBe(10)
   })
   it('rejects invalid quantities without silently changing demand', () => {
     addToCart(item)

@@ -89,11 +89,13 @@ class StorefrontMerchandisingExternalIT {
                 invalidReferenceDraft.entityVersion(), List.of(invalidCta()))), "STOREFRONT_CTA_INVALID");
 
         var firstDraft = controller.save(manager, new SaveDraft(invalidReferenceDraft.revisionId(),
-                invalidReferenceDraft.entityVersion(), List.of(hero(), collection(List.of(publicProduct)),
-                        spotlight(currentOffer))));
+                invalidReferenceDraft.entityVersion(), List.of(hero(MediaKey.THREE_WAYS_HOME),
+                        collection(List.of(publicProduct)), spotlight(currentOffer))));
         var firstPublished = controller.publish(manager, publish(firstDraft, null));
         assertThat(merchandising.homepage().sections()).extracting(section -> section.position())
                 .containsExactly(0, 1, 2);
+        assertThat(get("/api/v1/storefront/homepage").body())
+                .contains("THREE_WAYS_HOME", "/products/three-ways-home.jpg");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM storefront_page_revision WHERE status='PUBLISHED'",
                 Integer.class)).isOne();
         assertThatThrownBy(() -> jdbc.update("""
@@ -304,9 +306,13 @@ class StorefrontMerchandisingExternalIT {
     }
 
     private static SectionInput hero() {
+        return hero(MediaKey.COURT_CLASSIC);
+    }
+
+    private static SectionInput hero(MediaKey media) {
         return new SectionInput(SectionType.HERO_BANNER, true, "Giày cho hôm nay", "Shoes for today",
                 "Khám phá bộ sưu tập", "Explore the collection", "Xem ưu đãi", "View offers",
-                CtaKind.OFFERS, null, null, null, MediaKey.COURT_CLASSIC, List.of());
+                CtaKind.OFFERS, null, null, null, media, List.of());
     }
 
     private static SectionInput collection(List<UUID> products) {

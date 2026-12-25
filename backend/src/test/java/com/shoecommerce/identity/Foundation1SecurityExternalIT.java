@@ -98,6 +98,8 @@ class Foundation1SecurityExternalIT {
         scopeAdministration.setAssignment(admin, operationsId, branchA, locationA, true);
         scopeAdministration.setAssignment(admin, managerId, branchA, locationA, true);
         scopeAdministration.setAssignment(admin, staffId, branchA, locationA, true);
+        scopeAdministration.setAssignment(admin, staffId, branchB, locationB, true);
+        scopeAdministration.setAssignment(admin, cashierId, branchB, locationB, true);
         identityAdministration.setDirectPermission(admin, managerId, PermissionCode.STAFF_MANAGE_SCOPED, true);
         identityAdministration.setDirectPermission(admin, managerId, PermissionCode.POS_SELL, true);
 
@@ -138,6 +140,23 @@ class Foundation1SecurityExternalIT {
 
         BrowserSession adminBrowser = new BrowserSession();
         assertThat(login(adminBrowser, "admin@example.com", PASSWORD).statusCode()).isEqualTo(200);
+        BrowserSession managerBrowser = new BrowserSession();
+        assertThat(login(managerBrowser, "manager@example.com", PASSWORD).statusCode()).isEqualTo(200);
+        String staffPath = "/api/v1/operations/staff-access";
+        String adminStaffPath = "/api/v1/admin/identity/staff";
+        var scopedList = get(managerBrowser, staffPath);
+        assertThat(scopedList.statusCode()).isEqualTo(200);
+        assertThat(scopedList.body()).contains(staffId.toString(), operationsId.toString(), locationA.toString())
+                .doesNotContain(cashierId.toString(), locationB.toString(), managerId.toString());
+        assertThat(get(managerBrowser, staffPath + "/" + cashierId).statusCode()).isEqualTo(403);
+        var detail = get(managerBrowser, staffPath + "/" + staffId);
+        assertThat(detail.statusCode()).isEqualTo(200);
+        assertThat(detail.body()).contains(locationA.toString()).doesNotContain(locationB.toString());
+        assertThat(get(managerBrowser, adminStaffPath).statusCode()).isEqualTo(403);
+        var allStaff = get(adminBrowser, adminStaffPath);
+        assertThat(allStaff.statusCode()).isEqualTo(200);
+        assertThat(allStaff.body()).contains(cashierId.toString(), staffId.toString(), locationB.toString());
+
         HttpResponse<String> me = get(adminBrowser, "/api/v1/auth/me");
         assertThat(me.statusCode()).isEqualTo(200);
         assertThat(me.body()).contains("IDENTITY_MANAGE").doesNotContain("CATALOG_MANAGE");

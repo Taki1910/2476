@@ -18,7 +18,13 @@ const discoveryIndex = computed(() => {
   </section>
   <div v-else-if="homepage?.sections.length" class="customer-merchandising">
     <template v-for="(section, index) in homepage.sections" :key="section.sectionId">
-      <StorefrontSectionPreview :section="section" mode="customer" :heading-level="index === 0 ? 'h1' : 'h2'" :priority="index === 0" />
+      <StorefrontSectionPreview
+        :id="section.type === 'PRODUCT_COLLECTION' ? `storefront-section-${section.sectionId}` : undefined"
+        :tabindex="section.type === 'PRODUCT_COLLECTION' ? -1 : undefined"
+        :section="section" mode="customer" :heading-level="index === 0 ? 'h1' : 'h2'" :priority="index === 0"
+        :collection-anchor="section.media?.key === 'THREE_WAYS_HOME' && homepage.sections[index + 1]?.type === 'PRODUCT_COLLECTION'
+          ? `storefront-section-${homepage.sections[index + 1].sectionId}` : undefined"
+      />
       <slot v-if="index === discoveryIndex" name="discovery" />
     </template>
   </div>

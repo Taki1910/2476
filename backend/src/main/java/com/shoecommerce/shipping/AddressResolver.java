@@ -15,7 +15,9 @@ public interface AddressResolver {
             throw new com.shoecommerce.platform.api.InvalidRequestException(
                     "DELIVERY_ADDRESS_INVALID", "Enter a valid street and house address.", "addressLine", "INVALID");
         }
-        String canonical = line + ", " + location.wardLabel() + ", " + location.districtLabel() + ", " + location.provinceLabel();
+        String district = location.districtCode().equals("VN" + location.provinceCode())
+                ? "" : location.districtLabel() + ", ";
+        String canonical = line + ", " + location.wardLabel() + ", " + district + location.provinceLabel();
         if (canonical.length() > 500) {
             throw new com.shoecommerce.platform.api.InvalidRequestException(
                     "DELIVERY_ADDRESS_INVALID", "Enter a shorter street and house address.", "addressLine", "INVALID");

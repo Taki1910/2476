@@ -7,10 +7,12 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import com.shoecommerce.identity.SessionPrincipal;
+import com.shoecommerce.platform.api.LegacyApiDeprecation;
 import com.shoecommerce.fulfillment.PickupCancellationService;
 import com.shoecommerce.fulfillment.PickupFulfillment;
 import com.shoecommerce.platform.api.InvalidRequestException;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
@@ -25,10 +27,12 @@ public class CustomerOrderController {
         this.orders = orders; this.cancellations = cancellations;
     }
 
+    @Deprecated
     @PostMapping("/checkout") @ResponseStatus(HttpStatus.CREATED)
     CustomerOrderService.OrderView checkout(@AuthenticationPrincipal SessionPrincipal actor,
             @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
-            @Valid @RequestBody CheckoutRequest request) {
+            @Valid @RequestBody CheckoutRequest request, HttpServletResponse response) {
+        LegacyApiDeprecation.mark(response, "/api/v1/orders/cart-checkout");
         return orders.checkout(actor, request.quoteId(), request.requestedQuantity(), idempotencyKey);
     }
 
@@ -59,11 +63,12 @@ public class CustomerOrderController {
                 && request.fulfillment().pickupLocationId() == null) {
             throw new InvalidRequestException("INVALID_FULFILLMENT", "Select an eligible pickup location.");
         }
-        return orders.checkoutCart(actor, request.quoteId(), request.items(), request.fulfillment(), key);
+        return orders.checkoutCart(actor, request.quoteId(), request.items(), request.fulfillment(), key,
+                request.paymentMethod() == null ? OnlinePaymentMethod.VNPAY : request.paymentMethod());
     }
 
     record CartCheckoutRequest(@NotNull UUID quoteId,
             @jakarta.validation.constraints.NotEmpty @jakarta.validation.constraints.Size(max = 50)
             @Valid java.util.List<com.shoecommerce.pricing.CartQuoteService.LineRequest> items,
-            @NotNull @Valid CustomerOrderService.FulfillmentRequest fulfillment) { }
+            @NotNull @Valid CustomerOrderService.FulfillmentRequest fulfillment, OnlinePaymentMethod paymentMethod) { }
 }

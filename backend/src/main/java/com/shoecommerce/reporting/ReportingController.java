@@ -39,13 +39,16 @@ public class ReportingController {
 
     @GetMapping("/inventory")
     ReportingService.InventoryReport inventory(@AuthenticationPrincipal SessionPrincipal actor,
-            @RequestParam UUID locationId, @RequestParam(required = false) String sku) {
-        return reports.inventory(actor, locationId, sku);
+            @RequestParam UUID locationId, @RequestParam(required = false) String sku,
+            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size) {
+        return reports.inventory(actor, locationId, sku, page, size);
     }
 
     @GetMapping("/reconciliation")
     ReportingService.ReconciliationReport reconciliation(@AuthenticationPrincipal SessionPrincipal actor,
-            @RequestParam LocalDate fromDate, @RequestParam LocalDate toDate, @RequestParam UUID locationId) {
-        return reports.reconciliation(actor, fromDate, toDate, locationId);
+            @RequestParam LocalDate fromDate, @RequestParam LocalDate toDate, @RequestParam UUID locationId,
+            @RequestParam(required = false) Integer page, @RequestParam(required = false) Integer size,
+            @RequestParam(defaultValue = "false") boolean exceptionsOnly) {
+        return reports.reconciliation(actor, fromDate, toDate, locationId, page, size, exceptionsOnly);
     }
 }

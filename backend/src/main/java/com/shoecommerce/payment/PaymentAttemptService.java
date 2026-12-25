@@ -57,18 +57,21 @@ public class PaymentAttemptService {
         validateKey(idempotencyKey);
         // ponytail: reuse the per-account command fence; separate key rows only if contention warrants it.
         accounts.findByPublicIdForUpdate(actor.publicId()).orElseThrow();
-        UUID replayOrderId = attempts.findScopedOrderId(actor.publicId(), idempotencyKey).orElse(null);
-        if (replayOrderId != null && !replayOrderId.equals(orderId)) {
-            throw new BusinessConflictException("IDEMPOTENCY_KEY_CONFLICT", "This idempotency key is already used for another Order.");
-        }
-
         CustomerOrder order = orders.findLockedByPublicId(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found"));
         CustomerOrder.PaymentFacts facts = order.paymentFacts();
         ownership.requireOwnership(actor, facts.ownerAccountId());
+        if (!order.allowsVnPay()) {
+            throw new BusinessConflictException("ORDER_NOT_PAYABLE", "Order is not eligible for VNPAY.");
+        }
         Payment payment = payments.findLockedByOrderId(orderId).orElse(null);
         PaymentAttempt replay = attempts.findByOwnerAccountPublicIdAndIdempotencyKey(actor.publicId(), idempotencyKey).orElse(null);
-        if (replay != null) return result(attempts.findLockedByPublicId(replay.publicId()).orElseThrow(), false);
+        if (replay != null) {
+            if (payment == null || !attempts.existsByPaymentAndPublicId(payment, replay.publicId())) {
+                throw new BusinessConflictException("IDEMPOTENCY_KEY_CONFLICT", "This idempotency key is already used for another Order.");
+            }
+            return result(attempts.findLockedByPublicId(replay.publicId()).orElseThrow(), false);
+        }
         if (!facts.pendingPayment()) {
             throw new BusinessConflictException("ORDER_NOT_PAYABLE", "Order is not eligible for payment.");
         }

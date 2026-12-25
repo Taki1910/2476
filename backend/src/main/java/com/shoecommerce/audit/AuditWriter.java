@@ -62,7 +62,12 @@ public class AuditWriter {
     }
 
     public void appendSystem(String action, String resourceType, UUID resourcePublicId, Map<String, ?> details) {
-        append(null, "SYSTEM", action, resourceType, resourcePublicId, null, null, details);
+        appendSystem(action, resourceType, resourcePublicId, null, null, details);
+    }
+
+    public void appendSystem(String action, String resourceType, UUID resourcePublicId,
+            Long branchId, Long locationId, Map<String, ?> details) {
+        append(null, "SYSTEM", action, resourceType, resourcePublicId, branchId, locationId, details);
     }
 
     private void append(

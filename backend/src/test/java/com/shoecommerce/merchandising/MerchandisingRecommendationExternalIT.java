@@ -3,9 +3,9 @@ package com.shoecommerce.merchandising;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
@@ -31,6 +31,10 @@ import com.shoecommerce.merchandising.MerchandisingRecommendationService.Sellabi
 class MerchandisingRecommendationExternalIT {
     private static final Instant NOW = Instant.parse("2026-09-30T10:00:00Z");
 
+    private static LocalDateTime utc(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
+    }
+
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthorizationPolicy authorization;
     @Autowired AccountUserDetailsService users;
@@ -49,11 +53,11 @@ class MerchandisingRecommendationExternalIT {
         branch = UUID.randomUUID();
         location = UUID.randomUUID();
         jdbc.update("INSERT INTO org_branch(public_id,code,name,enabled,created_at) VALUES (?,?,?,1,?)",
-                branch, "B-" + branch.toString().substring(0, 8), "Global branch", Timestamp.from(NOW));
+                branch, "B-" + branch.toString().substring(0, 8), "Global branch", utc(NOW));
         jdbc.update("""
                 INSERT INTO org_location(public_id,branch_id,code,name,enabled,created_at)
                 SELECT ?,id,?,?,1,? FROM org_branch WHERE public_id=?
-                """, location, "L-" + location.toString().substring(0, 8), "Global location", Timestamp.from(NOW), branch);
+                """, location, "L-" + location.toString().substring(0, 8), "Global location", utc(NOW), branch);
         service = new MerchandisingRecommendationService(jdbc, authorization,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
@@ -89,7 +93,8 @@ class MerchandisingRecommendationExternalIT {
         onlineSale(exactBoundary, 2, NOW.minusSeconds(30L * 86_400), false);
         posSale(exactBoundary, NOW.minusSeconds(86_400));
         onlineSale(exactBoundary, 5, NOW.minusSeconds(30L * 86_400 + 1), false);
-        onlineSale(exactBoundary, 9, NOW.plusSeconds(1), false);
+        onlineSale(exactBoundary, 9, NOW, false);
+        onlineSale(exactBoundary, 10, NOW.plusSeconds(1), false);
 
         ProductFixture partialVoid = product("Partial void", true, true, 10);
         onlineSale(partialVoid, 4, NOW.minusSeconds(3_600), true);
@@ -133,6 +138,10 @@ class MerchandisingRecommendationExternalIT {
                 .containsExactly("Active item", "Scheduled item");
         assertThat(candidate.promotions()).extracting(promotion -> promotion.state())
                 .containsExactly(PromotionState.ACTIVE, PromotionState.SCHEDULED);
+        assertThat(candidate.promotions()).extracting(promotion -> promotion.validFrom())
+                .containsExactly(NOW.minusSeconds(60), NOW.plusSeconds(3_600));
+        assertThat(candidate.promotions()).extracting(promotion -> promotion.validTo())
+                .containsExactly(NOW.plusSeconds(3_600), NOW.plusSeconds(7_200));
         assertThat(candidate.publishedPlacements()).extracting(placement -> placement.titleVi())
                 .containsExactly("Đang hiển thị");
         assertThat(candidate.draftPlacements()).extracting(placement -> placement.titleVi())
@@ -145,7 +154,7 @@ class MerchandisingRecommendationExternalIT {
         jdbc.update("""
                 INSERT INTO iam_user_account(public_id,login_normalized,password_hash,status,auth_version,
                     entity_version,created_at,updated_at) VALUES (?,?,?,'ENABLED',1,0,?,?)
-                """, id, login, "fixture", Timestamp.from(NOW), Timestamp.from(NOW));
+                """, id, login, "fixture", utc(NOW), utc(NOW));
         jdbc.update("""
                 INSERT INTO iam_account_role(account_id,role_id)
                 SELECT a.id,r.id FROM iam_user_account a CROSS JOIN iam_role_bundle r
@@ -155,7 +164,7 @@ class MerchandisingRecommendationExternalIT {
                 INSERT INTO iam_account_permission(account_id,permission_id,granted_at)
                 SELECT a.id,p.id,? FROM iam_user_account a CROSS JOIN iam_permission p
                 WHERE a.public_id=? AND p.code='STOREFRONT_MANAGE'
-                """, Timestamp.from(NOW), id);
+                """, utc(NOW), id);
         return (SessionPrincipal) users.loadUserByUsername(login);
     }
 
@@ -164,22 +173,22 @@ class MerchandisingRecommendationExternalIT {
         jdbc.update("""
                 INSERT INTO catalog_product(public_id,name,category,collection,hero_image,primary_image,
                     entity_version,created_at) VALUES (?,?,N'Sneaker',N'Everyday',NULL,NULL,0,?)
-                """, product, name, Timestamp.from(NOW));
+                """, product, name, utc(NOW));
         jdbc.update("""
                 INSERT INTO catalog_product_variant(public_id,product_id,sku,size,color,lifecycle_status,
                     entity_version,created_at,ever_published)
                 SELECT ?,id,?,'42',N'Black',?,0,?,? FROM catalog_product WHERE public_id=?
-                """, variant, "P5A-" + variant, published ? "PUBLISHED" : "DRAFT", Timestamp.from(NOW),
+                """, variant, "P5A-" + variant, published ? "PUBLISHED" : "DRAFT", utc(NOW),
                 published, product);
         if (priced) jdbc.update("""
                 INSERT INTO pricing_variant_price(public_id,variant_id,amount,entity_version,updated_at,valid_from)
                 SELECT ?,id,500000,0,?,? FROM catalog_product_variant WHERE public_id=?
-                """, price, Timestamp.from(NOW), Timestamp.from(NOW.minusSeconds(60)), variant);
+                """, price, utc(NOW), utc(NOW.minusSeconds(60)), variant);
         jdbc.update("""
                 INSERT INTO inventory_balance(variant_id,location_id,on_hand,reserved,entity_version,updated_at)
                 SELECT v.id,l.id,?,0,0,? FROM catalog_product_variant v CROSS JOIN org_location l
                 WHERE v.public_id=? AND l.public_id=?
-                """, available, Timestamp.from(NOW), variant, location);
+                """, available, utc(NOW), variant, location);
         return new ProductFixture(product, variant, price);
     }
 
@@ -190,15 +199,15 @@ class MerchandisingRecommendationExternalIT {
                     status,entity_version,created_at,adopted_at,committed_at)
                 SELECT ?,?,v.id,l.id,?,'COMMITTED',0,?,?,? FROM catalog_product_variant v CROSS JOIN org_location l
                 WHERE v.public_id=? AND l.public_id=?
-                """, reservation, manager.publicId(), quantity, Timestamp.from(soldAt.minusSeconds(60)),
-                Timestamp.from(soldAt.minusSeconds(30)), Timestamp.from(soldAt), product.variantId(), location);
+                """, reservation, manager.publicId(), quantity, utc(soldAt.minusSeconds(60)),
+                utc(soldAt.minusSeconds(30)), utc(soldAt), product.variantId(), location);
         insertOrder(order, "ONLINE", reservation, null, manager.publicId(), quantity, soldAt);
         insertItem(item, order, product, reservation, quantity);
         UUID payment = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO payment(public_id,order_id,currency,entity_version,created_at)
                 SELECT ?,id,'VND',0,? FROM commerce_order WHERE public_id=?
-                """, payment, Timestamp.from(soldAt.minusSeconds(60)), order);
+                """, payment, utc(soldAt.minusSeconds(60)), order);
         jdbc.update("""
                 INSERT INTO payment_attempt(public_id,payment_id,owner_account_public_id,idempotency_key,provider,
                     merchant_transaction_reference,client_ip,status,amount,currency,entity_version,created_at,
@@ -206,8 +215,8 @@ class MerchandisingRecommendationExternalIT {
                 SELECT NEWID(),id,?,?, 'LEGACY',?,'127.0.0.1','SUCCEEDED',?,'VND',0,?,?,?,?,?,REPLICATE('0',64)
                 FROM payment WHERE public_id=?
                 """, manager.publicId(), "pay-" + order, "merchant-" + order, 500000L * quantity,
-                Timestamp.from(soldAt.minusSeconds(60)), Timestamp.from(soldAt.plusSeconds(600)),
-                Timestamp.from(soldAt), "00", "00", payment);
+                utc(soldAt.minusSeconds(60)), utc(soldAt.plusSeconds(600)),
+                utc(soldAt), "00", "00", payment);
         if (partialVoid) partialVoid(payment, order, item, quantity * 500000L / 2, soldAt.plusSeconds(60));
     }
 
@@ -217,12 +226,12 @@ class MerchandisingRecommendationExternalIT {
                 INSERT INTO catalog_product_variant(public_id,product_id,sku,size,color,lifecycle_status,
                     entity_version,created_at,ever_published)
                 SELECT ?,id,?,'43',N'White','PUBLISHED',0,?,1 FROM catalog_product WHERE public_id=?
-                """, variant, "P5A-UNPRICED-" + variant, Timestamp.from(NOW), product);
+                """, variant, "P5A-UNPRICED-" + variant, utc(NOW), product);
         jdbc.update("""
                 INSERT INTO inventory_balance(variant_id,location_id,on_hand,reserved,entity_version,updated_at)
                 SELECT v.id,l.id,?,0,0,? FROM catalog_product_variant v CROSS JOIN org_location l
                 WHERE v.public_id=? AND l.public_id=?
-                """, available, Timestamp.from(NOW), variant, location);
+                """, available, utc(NOW), variant, location);
     }
 
     private void posSale(ProductFixture product, Instant soldAt) {
@@ -231,12 +240,12 @@ class MerchandisingRecommendationExternalIT {
                 INSERT INTO pos_register(public_id,code,location_id,enabled,created_at)
                 SELECT ?,?,id,1,? FROM org_location WHERE public_id=?
                 """, register, "R-" + register.toString().substring(0, 8),
-                Timestamp.from(soldAt.minusSeconds(120)), location);
+                utc(soldAt.minusSeconds(120)), location);
         jdbc.update("""
                 INSERT INTO cashier_shift(public_id,register_id,location_id,cashier_account_id,status,entity_version,opened_at)
                 SELECT ?,r.id,r.location_id,a.id,'OPEN',0,? FROM pos_register r CROSS JOIN iam_user_account a
                 WHERE r.public_id=? AND a.public_id=?
-                """, shift, Timestamp.from(soldAt.minusSeconds(120)), register, manager.publicId());
+                """, shift, utc(soldAt.minusSeconds(120)), register, manager.publicId());
         insertOrder(order, "POS", null, product.priceId(), null, 1, soldAt);
         insertItem(item, order, product, null, 1);
         jdbc.update("""
@@ -244,7 +253,7 @@ class MerchandisingRecommendationExternalIT {
                 SELECT NEWID(),o.id,s.id,r.id,a.id,500000,'VND',? FROM commerce_order o
                 CROSS JOIN cashier_shift s CROSS JOIN pos_register r CROSS JOIN iam_user_account a
                 WHERE o.public_id=? AND s.public_id=? AND r.public_id=? AND a.public_id=?
-                """, Timestamp.from(soldAt), order, shift, register, manager.publicId());
+                """, utc(soldAt), order, shift, register, manager.publicId());
     }
 
     private void insertOrder(UUID order, String channel, UUID reservation, UUID price, UUID owner,
@@ -254,8 +263,8 @@ class MerchandisingRecommendationExternalIT {
                     reservation_public_id,price_version_public_id,channel,currency,status,entity_version,
                     created_at,paid_at,merchandise_amount,shipping_fee_amount,total_amount)
                 VALUES (?,?,?,?,?,?,'VND','PAID',0,?,?,?,0,?)
-                """, order, owner, branch, reservation, price, channel, Timestamp.from(at.minusSeconds(60)),
-                Timestamp.from(at), 500000L * quantity, 500000L * quantity);
+                """, order, owner, branch, reservation, price, channel, utc(at.minusSeconds(60)),
+                utc(at), 500000L * quantity, 500000L * quantity);
     }
 
     private void insertItem(UUID item, UUID order, ProductFixture product, UUID reservation, long quantity) {
@@ -275,20 +284,20 @@ class MerchandisingRecommendationExternalIT {
                     idempotency_key,requested_amount,currency,status,entity_version,created_at,resolved_at)
                 SELECT ?,p.id,?,?,?,?,'VND','SUCCEEDED',0,?,? FROM payment p WHERE p.public_id=?
                 """, operation, order, manager.publicId(), "void-" + order, amount,
-                Timestamp.from(at.minusSeconds(30)), Timestamp.from(at), payment);
+                utc(at.minusSeconds(30)), utc(at), payment);
         jdbc.update("""
                 INSERT INTO payment_void_attempt(public_id,void_operation_id,generation,actor_account_public_id,
                     idempotency_key,merchant_request_reference,amount,status,created_at,resolved_at,calculation_version)
                 SELECT ?,id,1,?,?,?,?,'SUCCEEDED',?,?,'SNAPSHOT_V2' FROM payment_void_operation WHERE public_id=?
                 """, attempt, manager.publicId(), "void-attempt-" + order,
                 "vr-" + order.toString().substring(0, 8), amount,
-                Timestamp.from(at.minusSeconds(30)), Timestamp.from(at), operation);
+                utc(at.minusSeconds(30)), utc(at), operation);
         jdbc.update("""
                 INSERT INTO payment_void_allocation(public_id,void_operation_id,void_attempt_id,component_type,
                     component_public_id,amount,status,created_at,resolved_at)
                 SELECT NEWID(),o.id,a.id,'ORDER_ITEM',?,?,'SUCCEEDED',?,? FROM payment_void_operation o
                 CROSS JOIN payment_void_attempt a WHERE o.public_id=? AND a.public_id=?
-                """, item, amount, Timestamp.from(at.minusSeconds(30)), Timestamp.from(at), operation, attempt);
+                """, item, amount, utc(at.minusSeconds(30)), utc(at), operation, attempt);
     }
 
     private void promotion(UUID product, String name, String layer, String effect, Instant from, Instant to) {
@@ -296,15 +305,15 @@ class MerchandisingRecommendationExternalIT {
         jdbc.update("""
                 INSERT INTO promotion_family(public_id,acquisition_mode,normalized_code,is_publicly_discoverable,created_at)
                 VALUES (?,'AUTOMATIC',NULL,0,?)
-                """, family, Timestamp.from(NOW));
+                """, family, utc(NOW));
         jdbc.update("""
                 INSERT INTO promotion(family_public_id,public_id,revision_number,name,status,layer,effect_type,
                     percentage_value,fixed_amount,priority,valid_from,valid_to,created_by_account_public_id,
                     created_at,published_at)
                 VALUES (?,?,1,?,'PUBLISHED',?,?,?, ?,1,?,?,?,?,?)
                 """, family, revision, name, layer, effect, effect.endsWith("PERCENT") ? 10 : null,
-                effect.endsWith("FIXED") ? 10000 : null, Timestamp.from(from), Timestamp.from(to),
-                manager.publicId(), Timestamp.from(NOW), Timestamp.from(NOW));
+                effect.endsWith("FIXED") ? 10000 : null, utc(from), utc(to),
+                manager.publicId(), utc(NOW), utc(NOW));
         jdbc.update("""
                 INSERT INTO promotion_product_scope(promotion_id,product_public_id)
                 SELECT id,? FROM promotion WHERE public_id=?
@@ -318,8 +327,8 @@ class MerchandisingRecommendationExternalIT {
                 INSERT INTO storefront_page_revision(public_id,page_key,revision_number,status,entity_version,
                     created_by_account_public_id,created_at,published_at)
                 VALUES (?,'HOME',?,?,0,?,?,?)
-                """, revision, number, status, manager.publicId(), Timestamp.from(NOW),
-                "PUBLISHED".equals(status) ? Timestamp.from(NOW) : null);
+                """, revision, number, status, manager.publicId(), utc(NOW),
+                "PUBLISHED".equals(status) ? utc(NOW) : null);
         jdbc.update("""
                 INSERT INTO storefront_section(public_id,page_revision_id,position,section_type,is_enabled,
                     title_vi,title_en,cta_label_vi,cta_label_en,cta_kind,cta_search_term)

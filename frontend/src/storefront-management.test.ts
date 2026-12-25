@@ -1,3 +1,4 @@
+import { operationsApi } from './operations-api'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -5,8 +6,9 @@ import appSource from './App.vue?raw'
 import mainSource from './main.ts?raw'
 import viewSource from './views/StorefrontManagementView.vue?raw'
 import mediaReadme from '../public/products/README.md?raw'
-import { api, type ProductSummary, type PublicOffer } from './api'
+import { api, clearCsrfCache, type ProductSummary, type PublicOffer } from './api'
 import StorefrontSectionPreview from './components/StorefrontSectionPreview.vue'
+import './operations-ui'
 import { setLocale, t } from './i18n'
 import {
   addProduct, addSection, applyAssistantCopy, applyCandidateToDraft, canManageStorefront, canPublish, candidateQueryForIntent, createSection, moveProduct, moveSection,
@@ -36,7 +38,7 @@ function completed(type: 'HERO_BANNER' | 'PRODUCT_COLLECTION' | 'PROMOTION_SPOTL
   return section
 }
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { clearCsrfCache(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('storefront route permission', () => {
   it('allows the explicit capability and does not infer access from an OPERATIONS role', () => {
@@ -108,7 +110,7 @@ describe('S1.1 storefront management API bindings', () => {
   it('loads the management state', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ draft: null, published: null })))
     vi.stubGlobal('fetch', fetchMock)
-    await expect(api.storefrontManagement()).resolves.toEqual({ draft: null, published: null })
+    await expect(operationsApi.storefrontManagement()).resolves.toEqual({ draft: null, published: null })
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/operations/storefront/homepage')
   })
 
@@ -118,7 +120,7 @@ describe('S1.1 storefront management API bindings', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(revision)))
     vi.stubGlobal('fetch', fetchMock)
     const command = { expectedDraftRevisionId: 'draft-1', expectedEntityVersion: 3, sections: [toSectionInput(completed('HERO_BANNER', 'hero'))] }
-    await expect(api.saveStorefrontDraft(command)).resolves.toEqual(revision)
+    await expect(operationsApi.saveStorefrontDraft(command)).resolves.toEqual(revision)
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/operations/storefront/homepage/draft')
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT', headers: expect.objectContaining({ 'X-CSRF-TOKEN': 'csrf' }) })
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(command)
@@ -130,7 +132,7 @@ describe('S1.1 storefront management API bindings', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ ...revision, status: 'PUBLISHED' })))
     vi.stubGlobal('fetch', fetchMock)
     const command = { expectedDraftRevisionId: 'draft-1', expectedEntityVersion: 4, expectedPublishedRevisionId: 'published-1' }
-    await api.publishStorefrontDraft(command)
+    await operationsApi.publishStorefrontDraft(command)
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/operations/storefront/homepage/publish')
     expect(fetchMock.mock.calls[1][1].method).toBe('POST')
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(command)
@@ -140,7 +142,7 @@ describe('S1.1 storefront management API bindings', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ candidates: [], page: 2, size: 8, totalItems: 0, totalPages: 0 })))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.storefrontCandidates({ query: 'Court & Run', type: 'BEST_SELLER', page: 2, size: 8 })
+    await operationsApi.storefrontCandidates({ query: 'Court & Run', type: 'BEST_SELLER', page: 2, size: 8 })
 
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/operations/storefront/candidates?query=Court+%26+Run&type=BEST_SELLER&page=2&size=8')
   })
@@ -150,23 +152,23 @@ describe('S1.1 storefront management API bindings', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ enabled: true, available: true, status: 'AVAILABLE' })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ primary: 'Move naturally', alternatives: [], notes: '' })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ intent: 'SEARCH', query: 'trail', explanation: 'Search products' })))
     vi.stubGlobal('fetch', fetchMock)
 
-    await api.merchandisingAssistantAvailability()
-    await api.rewriteMerchandisingCopy({
+    await operationsApi.merchandisingAssistantAvailability()
+    await operationsApi.rewriteMerchandisingCopy({
       locale: 'EN', field: 'TITLE', currentText: 'Old', instruction: 'Make it natural', sectionPurpose: 'Hero',
       productIds: ['product-1'], promotionFamilyId: null,
     })
-    await api.interpretMerchandisingIntent('show trail shoes')
+    await operationsApi.interpretMerchandisingIntent('show trail shoes')
 
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/operations/storefront/assistant/availability')
     expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/operations/storefront/assistant/copy')
     expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'X-CSRF-TOKEN': 'csrf' }) })
     expect(JSON.parse(fetchMock.mock.calls[2][1].body).locale).toBe('EN')
-    expect(fetchMock.mock.calls[4][0]).toBe('/api/v1/operations/storefront/assistant/intent')
-    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({ request: 'show trail shoes' })
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/v1/operations/storefront/assistant/intent')
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'X-CSRF-TOKEN': 'csrf' }) })
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({ request: 'show trail shoes' })
   })
 
   it('clones the current publication with CSRF and the published revision fence', async () => {
@@ -176,7 +178,7 @@ describe('S1.1 storefront management API bindings', () => {
     vi.stubGlobal('fetch', fetchMock)
     const command = { expectedPublishedRevisionId: 'published-1' }
 
-    await expect(api.cloneStorefrontPublished(command)).resolves.toEqual(revision)
+    await expect(operationsApi.cloneStorefrontPublished(command)).resolves.toEqual(revision)
 
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/operations/storefront/homepage/draft-from-published')
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'X-CSRF-TOKEN': 'csrf' }) })
@@ -188,7 +190,7 @@ describe('S1.1 storefront management API bindings', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: 'STOREFRONT_DRAFT_CONFLICT', detail: 'stale' }), { status: 409 }))
     vi.stubGlobal('fetch', fetchMock)
-    await expect(api.saveStorefrontDraft({ expectedDraftRevisionId: 'draft-1', expectedEntityVersion: 2, sections: [] }))
+    await expect(operationsApi.saveStorefrontDraft({ expectedDraftRevisionId: 'draft-1', expectedEntityVersion: 2, sections: [] }))
       .rejects.toMatchObject({ status: 409, code: 'STOREFRONT_DRAFT_CONFLICT' })
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(viewSource).toContain('Your local edits are still here.')
@@ -225,7 +227,7 @@ describe('candidate Apply to draft', () => {
 
 describe('P5A operational merchandising UX', () => {
   it('keeps discovery protected, searchable, filterable, and evidence-led', () => {
-    expect(viewSource).toContain('api.storefrontCandidates')
+    expect(viewSource).toContain('operationsApi.storefrontCandidates')
     expect(viewSource).toContain("'BEST_SELLER'")
     expect(viewSource).toContain("'PROMOTED'")
     expect(viewSource).toContain("'NEEDS_REVIEW'")
@@ -245,12 +247,12 @@ describe('P5A operational merchandising UX', () => {
     expect(viewSource).toContain('ignoreRecommendation(candidate.productId)')
     expect(viewSource).toContain('candidateCollectionId')
     expect(viewSource).toContain('removeCollectionProduct')
-    expect(viewSource).toContain('api.publishStorefrontDraft')
+    expect(viewSource).toContain('operationsApi.publishStorefrontDraft')
     expect(viewSource).not.toContain('api.applyRecommendation')
   })
 
   it('offers fenced clone-from-live and named, image-backed selectors without exposing UUID work', () => {
-    expect(viewSource).toContain('api.cloneStorefrontPublished')
+    expect(viewSource).toContain('operationsApi.cloneStorefrontPublished')
     expect(viewSource).toContain("reason.code === 'STOREFRONT_DRAFT_CONFLICT'")
     expect(viewSource).toContain("product.primaryImage || product.heroImage || '/products/placeholder.svg'")
     expect(viewSource).toContain('product.category || product.collection')
@@ -292,9 +294,9 @@ describe('P5B manager AI assistance', () => {
   })
 
   it('keeps availability, loading, preview, retry, cancel, and explicit apply visible in the manager workflow', () => {
-    expect(viewSource).toContain('api.merchandisingAssistantAvailability')
-    expect(viewSource).toContain('api.interpretMerchandisingIntent')
-    expect(viewSource).toContain('api.rewriteMerchandisingCopy')
+    expect(viewSource).toContain('operationsApi.merchandisingAssistantAvailability')
+    expect(viewSource).toContain('operationsApi.interpretMerchandisingIntent')
+    expect(viewSource).toContain('operationsApi.rewriteMerchandisingCopy')
     expect(viewSource).toContain('applyAssistantCopy')
     expect(viewSource).toContain("copyLoading ? 'Drafting…' : 'Suggest copy'")
     expect(viewSource).toContain('Use this suggestion')
@@ -309,9 +311,9 @@ describe('P5B manager AI assistance', () => {
     expect(viewSource).toContain('AI assistance is unavailable. Manual search and filters still work.')
     expect(viewSource).toContain('Your draft has not changed.')
     expect(viewSource).toContain('candidateFilters')
-    expect(viewSource).toContain('api.storefrontCandidates')
-    expect(viewSource).toContain('api.saveStorefrontDraft')
-    expect(viewSource).toContain('api.publishStorefrontDraft')
+    expect(viewSource).toContain('operationsApi.storefrontCandidates')
+    expect(viewSource).toContain('operationsApi.saveStorefrontDraft')
+    expect(viewSource).toContain('operationsApi.publishStorefrontDraft')
   })
 
   it('uses native keyboard submission and mobile stacking rather than a chatbot shell', () => {

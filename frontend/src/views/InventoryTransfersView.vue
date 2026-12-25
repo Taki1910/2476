@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, type CreateInventoryTransfer, type InventoryTransfer, type InventoryTransferOptions } from '../api'
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { type CreateInventoryTransfer, type InventoryTransfer, type InventoryTransferOptions } from '../api'
 import { errorCopy, formatDateTime } from '../format'
 import { t } from '../i18n'
 import { submitRetryableCommand, type RetryableCommand } from '../retryable-command'
@@ -22,6 +24,10 @@ let loadVersion = 0
 let disposed = false
 
 const sourceStock = computed(() => options.value.stock.filter(row => row.locationId === sourceLocationId.value))
+watch(sourceLocationId, source => {
+  quantities.value = {}
+  if (destinationLocationId.value === source) destinationLocationId.value = ''
+})
 const destinations = computed(() => options.value.locations.filter(row => row.locationId !== sourceLocationId.value))
 const statusCounts = computed(() => ({
   ALL: transfers.value.length,
@@ -53,7 +59,7 @@ async function load() {
   const version = ++loadVersion
   loading.value = true; error.value = ''
   try {
-    const [nextOptions, nextTransfers] = await Promise.all([api.inventoryTransferOptions(), api.inventoryTransfers()])
+    const [nextOptions, nextTransfers] = await Promise.all([operationsApi.inventoryTransferOptions(), operationsApi.inventoryTransfers()])
     if (disposed || version !== loadVersion) return
     options.value = nextOptions; transfers.value = nextTransfers
     if (!sourceLocationId.value) sourceLocationId.value = nextOptions.locations[0]?.locationId ?? ''
@@ -83,7 +89,7 @@ async function create() {
   const fingerprint = JSON.stringify(payload)
   busy.value = 'create'; error.value = ''; success.value = ''
   try {
-    await submitRetryableCommand(createCommand, fingerprint, key => api.createInventoryTransfer(payload, key))
+    await submitRetryableCommand(createCommand, fingerprint, key => operationsApi.createInventoryTransfer(payload, key))
     quantities.value = {}; await load(); success.value = t('Transfer draft created.')
   } catch (reason) { error.value = errorCopy(reason) }
   finally { busy.value = '' }
@@ -93,7 +99,7 @@ async function dispatch(transferId: string) {
   const dispatchCommand = commandState(dispatchCommands, transferId)
   busy.value = `dispatch:${transferId}`; error.value = ''; success.value = ''
   try {
-    await submitRetryableCommand(dispatchCommand, JSON.stringify(['DISPATCH', transferId]), key => api.dispatchInventoryTransfer(transferId, key))
+    await submitRetryableCommand(dispatchCommand, JSON.stringify(['DISPATCH', transferId]), key => operationsApi.dispatchInventoryTransfer(transferId, key))
     await load(); success.value = t('Transfer dispatched.')
   } catch (reason) { error.value = errorCopy(reason) }
   finally { busy.value = '' }
@@ -103,7 +109,7 @@ async function receive(transferId: string) {
   const receiveCommand = commandState(receiveCommands, transferId)
   busy.value = `receive:${transferId}`; error.value = ''; success.value = ''
   try {
-    await submitRetryableCommand(receiveCommand, JSON.stringify(['RECEIVE', transferId]), key => api.receiveInventoryTransfer(transferId, key))
+    await submitRetryableCommand(receiveCommand, JSON.stringify(['RECEIVE', transferId]), key => operationsApi.receiveInventoryTransfer(transferId, key))
     await load(); success.value = t('Transfer received.')
   } catch (reason) { error.value = errorCopy(reason) }
   finally { busy.value = '' }

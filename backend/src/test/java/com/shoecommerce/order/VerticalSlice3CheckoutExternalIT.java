@@ -65,7 +65,8 @@ import com.shoecommerce.pricing.CartQuoteService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"spring.datasource.hikari.maximum-pool-size=2", "spring.datasource.hikari.connection-timeout=3000"})
 @ActiveProfiles("test")
 @Import(VerticalSlice3CheckoutExternalIT.TestClockConfiguration.class)
 @EnabledIfEnvironmentVariable(named = "SPRING_DATASOURCE_URL", matches = ".+")
@@ -93,6 +94,63 @@ class VerticalSlice3CheckoutExternalIT {
     void resetClock() {
         clock.set(TEST_NOW);
         jdbc.update("UPDATE promotion SET status='RETIRED',retired_at=? WHERE status='PUBLISHED'",Timestamp.from(TEST_NOW));
+    }
+
+    @Test
+    void readsFiftyOrdersWithFiftyDistinctVariantsEach() throws Exception {
+        Fixture fixture = fixture("big-page", 1);
+        jdbc.update("""
+                DECLARE @owner UNIQUEIDENTIFIER = ?, @product UNIQUEIDENTIFIER = ?, @location UNIQUEIDENTIFIER = ?;
+                DECLARE @now DATETIME2(6) = '2026-09-30T10:00:00';
+                DECLARE @orders TABLE (n INT PRIMARY KEY, order_id UNIQUEIDENTIFIER, quote_id UNIQUEIDENTIFIER);
+                INSERT @orders SELECT TOP (50) ROW_NUMBER() OVER (ORDER BY object_id), NEWID(), NEWID()
+                    FROM sys.all_objects ORDER BY object_id;
+                INSERT pricing_cart_quote(public_id, owner_account_id, quoted_at, expires_at, merchandise_amount, total_amount)
+                    SELECT batch.quote_id, accounts.id, @now, DATEADD(minute, 10, @now), 500000, 500000
+                    FROM @orders batch CROSS JOIN iam_user_account accounts WHERE accounts.public_id=@owner;
+                INSERT commerce_order(public_id, owner_account_public_id, responsible_branch_public_id,
+                        currency, status, created_at, channel, merchandise_amount, total_amount,
+                        cart_quote_public_id, checkout_idempotency_key, checkout_fingerprint)
+                    SELECT batch.order_id, @owner, branches.public_id, 'VND', 'PENDING_PAYMENT',
+                           DATEADD(second, batch.n, @now), 'ONLINE', 500000, 500000,
+                           batch.quote_id, CONCAT('page-', batch.n), REPLICATE('0', 64)
+                    FROM @orders batch CROSS JOIN org_location locations
+                    JOIN org_branch branches ON branches.id=locations.branch_id WHERE locations.public_id=@location;
+                DECLARE @variants TABLE (n INT PRIMARY KEY, variant_id UNIQUEIDENTIFIER);
+                INSERT @variants SELECT TOP (2500) ROW_NUMBER() OVER (ORDER BY a.object_id, b.object_id), NEWID()
+                    FROM sys.all_objects a CROSS JOIN sys.all_objects b ORDER BY a.object_id, b.object_id;
+                INSERT catalog_product_variant(public_id, product_id, sku, size, color, created_at)
+                    SELECT v.variant_id, products.id, CONCAT('V-', v.variant_id), '42', CONCAT('Color-', v.n), @now
+                    FROM @variants v CROSS JOIN catalog_product products WHERE products.public_id=@product;
+                -- Exercise the read projection with the nullable links supported for historical order items.
+                INSERT commerce_order_item(public_id, order_id, variant_public_id, location_public_id,
+                        quantity, unit_price_amount, sku_snapshot, size_snapshot, color_snapshot)
+                    SELECT NEWID(), orders.id, variants.variant_id, @location, 1, 10000,
+                           CONCAT('V-', variants.variant_id), '42', CONCAT('Color-', variants.n)
+                    FROM @variants variants JOIN @orders batch ON batch.n=(variants.n - 1) / 50 + 1
+                    JOIN commerce_order orders ON orders.public_id=batch.order_id;
+                """, fixture.customerA().publicId(), fixture.product(), location(fixture));
+
+        Browser browser = new Browser();
+        login(browser, fixture.customerALogin());
+        var response = browser.client.send(HttpRequest.newBuilder(uri("/api/v1/orders?page=0&size=50")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).withFailMessage(response.body()).isEqualTo(200);
+        var orders = json.readTree(response.body()).get("items");
+        assertThat(orders.size()).isEqualTo(50);
+        assertThat(orders.get(0).get("createdAt").asString()).isEqualTo("2026-09-30T10:00:50Z");
+        assertThat(orders.get(49).get("createdAt").asString()).isEqualTo("2026-09-30T10:00:01Z");
+        var detail = browser.client.send(HttpRequest.newBuilder(
+                uri("/api/v1/orders/" + orders.get(0).get("id").asString())).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(detail.statusCode()).withFailMessage(detail.body()).isEqualTo(200);
+        assertThat(json.readTree(detail.body()).get("items")).isEqualTo(orders.get(0).get("items"));
+        for (var order : orders) {
+            assertThat(order.get("items").size()).isEqualTo(50);
+            for (var line : order.get("items")) {
+                assertThat(line.get("productName").asString()).isEqualTo("Checkout Runner big-page");
+            }
+        }
     }
 
     @Test
@@ -284,6 +342,61 @@ class VerticalSlice3CheckoutExternalIT {
     }
 
     @Test
+    void checkoutReplayDoesNotExpireAnotherCustomersHoldForTheSameVariant() {
+        Fixture f = fixture("replay", 2);
+        var demand = List.of(line(f.variant(), 1));
+        var singleQuote = pricing.quote(f.customerA(), f.variant());
+        var single = orders.checkout(f.customerA(), singleQuote.id(), "single-replay");
+        orders.cancelOwn(f.customerA(), single.id());
+        var cartQuote = cartPricing.quote(f.customerA(), demand);
+        var cart = orders.checkoutCart(f.customerA(), cartQuote.id(), demand, "cart-replay");
+        orders.cancelOwn(f.customerA(), cart.id());
+
+        var otherQuote = pricing.quote(f.customerB(), f.variant());
+        var otherOrder = orders.checkout(f.customerB(), otherQuote.id(), "other-hold");
+        clock.set(otherOrder.reservationExpiresAt());
+
+        assertThatThrownBy(() -> orders.checkoutCart(f.customerA(), cartQuote.id(), demand, " "))
+                .isInstanceOf(com.shoecommerce.platform.api.InvalidRequestException.class)
+                .hasMessage("Idempotency-Key must contain 1 to 128 characters.");
+        assertThat(orders.checkout(f.customerA(), singleQuote.id(), "single-replay").id()).isEqualTo(single.id());
+        assertThat(orders.checkoutCart(f.customerA(), cartQuote.id(), demand, "cart-replay").id()).isEqualTo(cart.id());
+        assertThat(jdbc.queryForObject("SELECT status FROM inventory_reservation WHERE public_id = ?",
+                String.class, otherOrder.reservationId())).isEqualTo("ADOPTED");
+    }
+
+    @Test
+    void concurrentCartQuotesReleaseExpiredHoldsWithTwoConnections() throws Exception {
+        Fixture f = fixture("small-pool-expiry", 1);
+        var demand = List.of(line(f.variant(), 1));
+        var original = cartPricing.quote(f.customerA(), demand);
+        var order = orders.checkoutCart(f.customerA(), original.id(), demand, "small-pool-original");
+        clock.set(order.reservationExpiresAt());
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return cartPricing.quote(f.customerA(), demand);
+            });
+            var second = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return cartPricing.quote(f.customerB(), demand);
+            });
+            boolean bothReady = ready.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            start.countDown();
+            assertThat(bothReady).isTrue();
+            assertThat(first.get(10, java.util.concurrent.TimeUnit.SECONDS).items()).hasSize(1);
+            assertThat(second.get(10, java.util.concurrent.TimeUnit.SECONDS).items()).hasSize(1);
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM inventory_reservation WHERE public_id = ?",
+                String.class, order.reservationId())).isEqualTo("EXPIRED");
+    }
+
+    @Test
     void storefrontPublicationDoesNotRunCheckoutExpiryInsideItsSerializableTransaction() {
         Fixture fixture = fixture("storefront-publish", 1);
         var quote = pricing.quote(fixture.customerA(), fixture.variant());
@@ -349,6 +462,8 @@ class VerticalSlice3CheckoutExternalIT {
         clock.advance(Duration.ofMinutes(1));
         HttpResponse<String> created = request(a, "/api/v1/orders/checkout", "{\"quoteId\":\"" + quote.id() + "\"}", "api-created");
         assertThat(created.statusCode()).isEqualTo(201);
+        assertThat(created.headers().firstValue("Deprecation").orElseThrow()).matches("@[0-9]+");
+        assertThat(created.headers().firstValue("Link")).contains("</api/v1/orders/cart-checkout>; rel=\"successor-version\"");
         JsonNode order = json.readTree(created.body());
         assertThat(order.get("status").asString()).isEqualTo("PENDING_PAYMENT");
         assertThat(order.get("unitPriceAmount").asLong()).isEqualTo(149_000);
@@ -658,6 +773,85 @@ class VerticalSlice3CheckoutExternalIT {
     }
 
     @Test
+    void publicDeliveryEstimateIsRateLimitedAndLeavesCheckoutStateUntouched() throws Exception {
+        Fixture f = fixture("guest-estimate", 3);
+        Timestamp now = Timestamp.from(clock.instant());
+        jdbc.update("INSERT INTO shipping_rate_rule(public_id,family_public_id,revision_number,status,origin_scope,origin_location_public_id,destination_province_code,destination_district_code,zone_code,fee_amount,priority,valid_from,created_by_account_public_id,created_at,published_at) VALUES (?,?,1,'PUBLISHED','LOCATION',?,'79','760','INTER_PROVINCE',80000,1,?,?,?,?)",
+                UUID.randomUUID(), UUID.randomUUID(), location(f), Timestamp.from(clock.instant().minusSeconds(1)), f.customerA().publicId(), now, now);
+        promotion(f, 100L, 100L, 1);
+        var readCounts = List.of("pricing_cart_quote", "pricing_cart_quote_adjustment", "commerce_order",
+                "inventory_reservation", "inventory_stock_movement", "voucher_claim", "promotion_redemption");
+        var before = readCounts.stream().map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class)).toList();
+        long reservedBefore = reserved(f.variant());
+        Browser guest = new Browser();
+        String path = "/api/v1/storefront/shipping-estimates";
+        var body = """
+                {"items":[{"variantId":"%s","quantity":1}],"destinationProvinceCode":"79",
+                 "destinationDistrictCode":"760","destinationWardCode":"DEMO-760-01"}
+                """.formatted(f.variant());
+
+        for (String geography : List.of("", "/79/districts", "/79/districts/760/wards")) {
+            assertThat(guest.client.send(HttpRequest.newBuilder(uri("/api/v1/reference/provinces" + geography)).GET().build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+        }
+        assertThat(guest.client.send(HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+        var response = request(guest, path, body, null);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
+        var estimate = json.readTree(response.body());
+        assertThat(estimate.get("merchandiseAmount").asLong()).isEqualTo(149_000);
+        assertThat(estimate.get("shippingFeeAmount").asLong()).isEqualTo(80_000);
+        assertThat(estimate.get("estimatedTotalAmount").asLong()).isEqualTo(229_000);
+        assertThat(estimate.path("deliveryDays").path("min").asInt()).isEqualTo(3);
+        assertThat(estimate.path("deliveryDays").path("max").asInt()).isEqualTo(5);
+        assertThat(estimate.has("id") || estimate.has("adjustments") || estimate.has("originLocationId")).isFalse();
+        var wrongWard = request(guest, path, body.replace("DEMO-760-01", "invalid"), null);
+        assertThat(wrongWard.statusCode()).isEqualTo(400);
+        assertThat(json.readTree(wrongWard.body()).get("code").asString()).isEqualTo("ADDRESS_WARD_UNKNOWN");
+        for (int i = 3; i < 20; i++) assertThat(request(guest, path, body, null).statusCode()).isEqualTo(200);
+        var limited = request(guest, path, body, null);
+        assertThat(limited.statusCode()).isEqualTo(429);
+        assertThat(limited.headers().firstValue("Retry-After")).contains("60");
+        assertThat(json.readTree(limited.body()).get("code").asString()).isEqualTo("SHIPPING_ESTIMATE_RATE_LIMITED");
+        assertThat(request(guest, "/api/v1/storefront/cart-quotes", body, null).statusCode()).isEqualTo(401);
+        assertThat(readCounts.stream().map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class)).toList()).isEqualTo(before);
+        assertThat(reserved(f.variant())).isEqualTo(reservedBefore);
+
+        var quote = cartPricing.quote(f.customerA(), List.of(line(f.variant(), 1)),
+                new CartQuoteService.FulfillmentQuote("DELIVERY", "79", "760", "DEMO-760-01"));
+        assertThat(quote.merchandiseDiscountAmount()).isGreaterThan(0);
+        assertThat(quote.deliveryDays()).isEqualTo(new CartQuoteService.DeliveryDays(3,5));
+        assertThat(quote.totalAmount()).isLessThan(estimate.get("estimatedTotalAmount").asLong());
+    }
+
+    @Test
+    void twoLevelCheckoutSnapshotsLocalRateAndCanonicalAddress() {
+        var f = fixture("new-geo", 3);
+        var demand = List.of(line(f.variant(),1));
+        var now = java.time.LocalDateTime.ofInstant(clock.instant(), java.time.ZoneOffset.UTC);
+        jdbc.update("""
+                INSERT INTO shipping_rate_rule(public_id,family_public_id,revision_number,status,origin_scope,
+                    origin_location_public_id,destination_province_code,destination_district_code,zone_code,fee_amount,
+                    priority,valid_from,created_by_account_public_id,created_at,published_at)
+                VALUES (?,?,1,'PUBLISHED','LOCATION',?,'01','VN01','LOCAL_CORE',30000,1,?,?,?,?)
+                """, UUID.randomUUID(),UUID.randomUUID(),location(f),now.minusSeconds(1),f.customerA().publicId(),now,now);
+        var estimate = cartPricing.estimateShipping(demand,"01","VN01","00004");
+        var quote = cartPricing.quote(f.customerA(),demand,
+                new CartQuoteService.FulfillmentQuote("DELIVERY","01","VN01","00004"));
+        assertThat(quote.deliveryDays()).isEqualTo(new CartQuoteService.DeliveryDays(1,2));
+        assertThat(estimate.deliveryDays()).isEqualTo(quote.deliveryDays());
+        assertThat(estimate.shippingFeeAmount()).isEqualTo(30000);
+        var delivery = new CustomerOrderService.FulfillmentRequest(PickupFulfillment.Type.DELIVERY,null,
+                new CustomerOrderService.DeliveryRequest("Nguyen Van A","0900000000","01","VN01","00004","12 Điện Biên Phủ",null));
+        var order = orders.checkoutCart(f.customerA(),quote.id(),demand,delivery,"new-geo");
+        assertThat(order.deliveryAddress()).isEqualTo("12 Điện Biên Phủ, Phường Ba Đình, Thành phố Hà Nội");
+        assertThat(order.deliveryFeeAmount()).isEqualTo(30000);
+        assertThat(order.addressResolutionVersion()).isEqualTo("VN-2026-09-20");
+        assertThat(orders.checkoutCart(f.customerA(),quote.id(),demand,delivery,"new-geo").id()).isEqualTo(order.id());
+    }
+
+    @Test
     void cartCheckoutSnapshotsDeliveryAndIncludesIntentInIdempotency() {
         Fixture f = fixture("delivery-intent", 3);
         var demand = List.of(line(f.variant(), 1));
@@ -691,6 +885,20 @@ class VerticalSlice3CheckoutExternalIT {
         assertThat(created.totalAmount()).isEqualTo(quote.totalAmount());
         assertThat(created.locationId()).isEqualTo(quote.originLocationId());
         assertThat(created.deliveryNote()).isEqualTo("Giao gio hanh chinh");
+        try {
+            jdbc.update("UPDATE geo_ward SET enabled=0, dataset_version='REPLAY-TEST' WHERE code=?", created.deliveryWardCode());
+            var afterReferenceChange = orders.checkoutCart(f.customerA(), quote.id(), demand, delivery, "delivery-intent");
+            assertThat(afterReferenceChange.id()).isEqualTo(created.id());
+            assertThat(afterReferenceChange.addressResolutionVersion()).isEqualTo(created.addressResolutionVersion());
+            var changed = new CustomerOrderService.FulfillmentRequest(PickupFulfillment.Type.DELIVERY, null,
+                    new CustomerOrderService.DeliveryRequest("Nguyen Van A", "+84 912 345 678", "79", "760",
+                            "DEMO-760-01", "13 Nguyen Hue", "Giao gio hanh chinh"));
+            assertThatThrownBy(() -> orders.checkoutCart(f.customerA(), quote.id(), demand, changed, "delivery-intent"))
+                    .isInstanceOf(BusinessConflictException.class).hasMessageContaining("idempotency key");
+        } finally {
+            jdbc.update("UPDATE geo_ward SET enabled=1, dataset_version=? WHERE code=?",
+                    created.addressResolutionVersion(), created.deliveryWardCode());
+        }
         assertThatThrownBy(() -> orders.checkoutCart(f.customerA(), quote.id(), demand,
                 new CustomerOrderService.FulfillmentRequest(PickupFulfillment.Type.PICKUP, location(f), null), "delivery-intent"))
                 .isInstanceOf(BusinessConflictException.class).hasMessageContaining("idempotency key");

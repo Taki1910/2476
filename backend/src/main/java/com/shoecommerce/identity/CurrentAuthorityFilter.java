@@ -75,6 +75,7 @@ public class CurrentAuthorityFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return path.equals("/api/v1/auth/login")
                 || path.equals("/api/v1/auth/logout")
-                || path.equals("/api/v1/auth/csrf");
+                || path.equals("/api/v1/auth/csrf")
+                || path.equals("/api/v1/auth/register");
     }
 }

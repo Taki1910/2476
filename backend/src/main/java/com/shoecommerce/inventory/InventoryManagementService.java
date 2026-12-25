@@ -30,7 +30,6 @@ public class InventoryManagementService {
         this.checkoutExpiry = checkoutExpiry;
     }
 
-    @Transactional(readOnly = true)
     public ProductInventory product(SessionPrincipal actor, UUID productId) {
         authorization.requirePermission(actor, PermissionCode.INVENTORY_VIEW);
         Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM catalog_product WHERE public_id=?",

@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import '../operations-ui'
+import { operationsApi } from '../operations-api'
 import { computed, onMounted, ref } from 'vue'
-import { api, type StaffAccessRecord, type StaffLocation } from '../api'
+import { type StaffAccessRecord, type StaffLocation } from '../api'
 import { errorCopy } from '../format'
 import { messageLabel, t } from '../i18n'
 import { session } from '../session'
@@ -24,9 +26,9 @@ const visible = computed(() => staff.value.filter(item =>
 async function load() {
   loading.value = true; error.value = ''
   try {
-    staff.value = await (globalAdmin.value ? api.globalStaffAccess() : api.staffAccess())
+    staff.value = await (globalAdmin.value ? operationsApi.globalStaffAccess() : operationsApi.staffAccess())
     if (!globalAdmin.value) {
-      const [nextLocations, nextCapabilities] = await Promise.all([api.staffLocations(), api.staffCapabilities()])
+      const [nextLocations, nextCapabilities] = await Promise.all([operationsApi.staffLocations(), operationsApi.staffCapabilities()])
       locations.value = nextLocations; capabilities.value = nextCapabilities.map(item => item.code)
     }
     if (selected.value) selected.value = staff.value.find(item => item.accountId === selected.value?.accountId)
@@ -39,6 +41,12 @@ async function change(key: string, action: () => Promise<unknown>) {
   try { await action(); await load() }
   catch (reason) { error.value = errorCopy(reason) }
   finally { busy.value = '' }
+}
+
+function changeCheckbox(event: Event, checked: boolean, key: string, action: () => Promise<unknown>) {
+  // The server-confirmed value stays visible while the request is pending.
+  (event.target as HTMLInputElement).checked = checked
+  return change(key, action)
 }
 
 onMounted(load)
@@ -70,11 +78,11 @@ onMounted(load)
         <h2 id="staff-detail-title">{{ selected.login }}</h2>
         <p><strong>{{ t('Base role') }}:</strong> {{ selected.baseRole }}</p>
         <template v-if="globalAdmin">
-          <button type="button" :disabled="!!busy" @click="change('status', () => api.setAccountEnabled(selected!.accountId, selected!.status !== 'ENABLED'))">{{ t(selected.status === 'ENABLED' ? 'Disable account' : 'Enable account') }}</button>
+          <button type="button" :disabled="!!busy" @click="change('status', () => operationsApi.setAccountEnabled(selected!.accountId, selected!.status !== 'ENABLED'))">{{ t(selected.status === 'ENABLED' ? 'Disable account' : 'Enable account') }}</button>
         </template>
         <template v-else>
-          <section><h3>{{ t('Assignments') }}</h3><label v-for="scope in locations" :key="scope.locationId"><input type="checkbox" :checked="selected.assignments.some(item => item.locationId === scope.locationId)" :disabled="!!busy" @change="change(`scope:${scope.locationId}`, () => api.setStaffAssignment(selected!.accountId, scope, !selected!.assignments.some(item => item.locationId === scope.locationId)))">{{ scope.branchCode }} / {{ scope.locationCode }}</label></section>
-          <section><h3>{{ t('Operational capabilities') }}</h3><label v-for="capability in capabilities" :key="capability"><input type="checkbox" :checked="selected.directCapabilities.includes(capability)" :disabled="!!busy" @change="change(`cap:${capability}`, () => api.setStaffCapability(selected!.accountId, capability, !selected!.directCapabilities.includes(capability)))">{{ capability }}</label></section>
+          <section><h3>{{ t('Assignments') }}</h3><label v-for="scope in locations" :key="scope.locationId"><input type="checkbox" :checked="selected.assignments.some(item => item.locationId === scope.locationId)" :disabled="!!busy" @change="changeCheckbox($event, selected.assignments.some(item => item.locationId === scope.locationId), `scope:${scope.locationId}`, () => operationsApi.setStaffAssignment(selected!.accountId, scope, !selected!.assignments.some(item => item.locationId === scope.locationId)))">{{ scope.branchCode }} / {{ scope.locationCode }}</label></section>
+          <section><h3>{{ t('Operational capabilities') }}</h3><label v-for="capability in capabilities" :key="capability"><input type="checkbox" :checked="selected.directCapabilities.includes(capability)" :disabled="!!busy" @change="changeCheckbox($event, selected.directCapabilities.includes(capability), `cap:${capability}`, () => operationsApi.setStaffCapability(selected!.accountId, capability, !selected!.directCapabilities.includes(capability)))">{{ capability }}</label></section>
           <section><h3>{{ t('Inherited from role') }}</h3><p>{{ selected.inheritedPermissions.join(', ') || '—' }}</p><small>{{ t('Inherited permissions cannot be revoked individually here.') }}</small></section>
         </template>
       </aside>
