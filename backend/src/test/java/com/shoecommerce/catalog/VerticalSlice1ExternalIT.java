@@ -164,8 +164,8 @@ class VerticalSlice1ExternalIT {
         assertThat(draft.statusCode()).isEqualTo(400);
         assertThat(request(browser, "POST", "/api/v1/catalog/variants/" + variant + "/publish", "{\"expectedEntityVersion\":0}", 409).statusCode()).isEqualTo(409);
         request(browser, "PUT", "/api/v1/pricing/variants/" + variant, "{\"amount\":125000}", 204);
-        request(browser, "PUT", "/api/v1/inventory/variants/" + variant + "/locations/" + location,
-                "{\"onHand\":3,\"reason\":\"Initial receipt\"}", 200);
+        request(browser, "PUT", "/api/v1/operations/inventory/variants/" + variant + "/locations/" + location,
+                "{\"onHand\":3,\"reason\":\"Initial receipt\",\"expectedBalanceVersion\":null}", 200);
         request(browser, "POST", "/api/v1/catalog/variants/" + variant + "/publish", "{\"expectedEntityVersion\":0}", 204);
         HttpResponse<String> read = browser.client.send(HttpRequest.newBuilder(uri("/api/v1/catalog/sellable/variants/" + variant)).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(read.statusCode()).isEqualTo(200);
@@ -234,11 +234,11 @@ class VerticalSlice1ExternalIT {
         UUID variant = id(request(operations, "POST", "/api/v1/catalog/products/" + product + "/variants",
                 "{\"sku\":\"P2A-RUN-41\",\"size\":\"41\",\"color\":\"Black\"}", 201));
         request(operations, "PUT", "/api/v1/pricing/variants/" + variant, "{\"amount\":1490000}", 204);
-        var legacyAdjustment = request(operations, "PUT", "/api/v1/inventory/variants/" + variant + "/locations/" + location,
-                "{\"onHand\":8,\"reason\":\"Initial receipt\"}", 200);
-        assertThat(legacyAdjustment.headers().firstValue("Deprecation").orElseThrow()).matches("@[0-9]+");
-        assertThat(legacyAdjustment.headers().firstValue("Link")).contains(
-                "</api/v1/operations/inventory/variants/" + variant + "/locations/" + location + ">; rel=\"successor-version\"");
+        request(operations, "PUT", "/api/v1/operations/inventory/variants/" + variant + "/locations/" + location,
+                "{\"onHand\":8,\"reason\":\"Initial receipt\",\"expectedBalanceVersion\":null}", 200);
+        // Retired legacy endpoint must no longer be mapped.
+        request(operations, "PUT", "/api/v1/inventory/variants/" + variant + "/locations/" + location,
+                "{\"onHand\":8,\"reason\":\"Retired legacy route\"}", 404);
 
         JsonNode list = json.readTree(request(operations, "GET",
                 "/api/v1/operations/catalog/products?q=P2A-RUN-41", "", 200).body());

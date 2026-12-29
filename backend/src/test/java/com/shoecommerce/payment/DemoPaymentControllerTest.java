@@ -33,8 +33,9 @@ class DemoPaymentControllerTest {
         when(attempt.publicId()).thenReturn(attemptId);
         doNothing().when(ownership).requireOwnership(null, ownerId);
 
-        var response = new DemoPaymentController(attempts, ownership, results,
-                Clock.fixed(Instant.parse("2026-09-04T05:00:00Z"), ZoneOffset.UTC),
+        DemoPaymentService service = new DemoPaymentService(attempts, ownership, results,
+                Clock.fixed(Instant.parse("2026-09-04T05:00:00Z"), ZoneOffset.UTC));
+        var response = new DemoPaymentController(service,
                 "http://127.0.0.1:5173/payment/result").complete(null, reference);
 
         assertThat(response.getHeaders().getLocation())

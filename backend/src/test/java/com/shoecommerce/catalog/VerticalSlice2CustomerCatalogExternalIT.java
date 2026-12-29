@@ -314,7 +314,8 @@ class VerticalSlice2CustomerCatalogExternalIT {
         HttpResponse<String> publicProducts = anonymous.client.send(HttpRequest.newBuilder(uri("/api/v1/storefront/products")).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(publicProducts.statusCode()).isEqualTo(200);
         assertThat(publicProducts.body()).contains("Court Runner").contains("125000");
-        assertThat(request(anonymous, "POST", "/api/v1/storefront/price-quotes", "{\"variantId\":\"" + fixture.availableVariant() + "\"}").statusCode()).isEqualTo(401);
+        assertThat(request(anonymous, "POST", "/api/v1/storefront/cart-quotes",
+                "{\"items\":[{\"variantId\":\"" + fixture.availableVariant() + "\",\"quantity\":1}]}").statusCode()).isEqualTo(401);
 
         Browser operations = new Browser();
         login(operations, fixture.operationsLogin());
@@ -338,14 +339,16 @@ class VerticalSlice2CustomerCatalogExternalIT {
         assertThat(detailJson.has("variants")).isTrue();
         assertThat(detailJson.has("primaryImage")).isTrue();
         assertThat(detailJson.has("fitSupported")).isTrue();
-        HttpResponse<String> quote = request(customer, "POST", "/api/v1/storefront/price-quotes", "{\"variantId\":\"" + fixture.availableVariant() + "\"}");
+        HttpResponse<String> quote = request(customer, "POST", "/api/v1/storefront/cart-quotes",
+                "{\"items\":[{\"variantId\":\"" + fixture.availableVariant() + "\",\"quantity\":1}]}");
         assertThat(quote.statusCode()).isEqualTo(201);
         assertThat(quote.body()).contains("125000").contains("VND").contains("priceVersionId").contains("expiresAt");
-        assertThat(quote.headers().firstValue("Deprecation").orElseThrow()).matches("@[0-9]+");
-        assertThat(quote.headers().firstValue("Link")).contains("</api/v1/storefront/cart-quotes>; rel=\"successor-version\"");
-        HttpResponse<String> invalidQuote = request(customer, "POST", "/api/v1/storefront/price-quotes", "{}");
+        HttpResponse<String> invalidQuote = request(customer, "POST", "/api/v1/storefront/cart-quotes", "{}");
         assertThat(invalidQuote.statusCode()).isEqualTo(400);
         assertThat(invalidQuote.body()).contains("VALIDATION_FAILED");
+        // Retired single-variant quote endpoint must no longer be mapped.
+        assertThat(request(customer, "POST", "/api/v1/storefront/price-quotes",
+                "{\"variantId\":\"" + fixture.availableVariant() + "\"}").statusCode()).isEqualTo(404);
         HttpResponse<String> missing = customer.client.send(HttpRequest.newBuilder(uri("/api/v1/storefront/products/" + UUID.randomUUID())).GET().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(missing.statusCode()).isEqualTo(404);
         assertThat(missing.body()).contains("STOREFRONT_PRODUCT_NOT_FOUND");

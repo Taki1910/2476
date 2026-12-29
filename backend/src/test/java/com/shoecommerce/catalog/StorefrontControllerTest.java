@@ -11,7 +11,6 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import com.shoecommerce.pricing.CartQuoteService;
-import com.shoecommerce.pricing.PriceQuoteService;
 
 class StorefrontControllerTest {
     @Test
@@ -21,8 +20,7 @@ class StorefrontControllerTest {
                 "giày trắng", List.of(), List.of(),
                 new StorefrontCatalogService.InterpretedQuery(Set.of("WHITE"), Set.of(), null, false));
         when(catalog.discover("giày trắng")).thenReturn(expected);
-        StorefrontController controller = new StorefrontController(catalog,
-                mock(PriceQuoteService.class), mock(CartQuoteService.class));
+        StorefrontController controller = new StorefrontController(catalog, mock(CartQuoteService.class));
 
         assertThat(controller.discovery("giày trắng")).isSameAs(expected);
         verify(catalog).discover("giày trắng");
@@ -33,8 +31,7 @@ class StorefrontControllerTest {
         StorefrontCatalogService catalog = mock(StorefrontCatalogService.class);
         StorefrontCatalogService.ShippingBenefit benefit = new StorefrontCatalogService.ShippingBenefit(1_500_000L, "Free shipping over 1.5M");
         when(catalog.shippingBenefits()).thenReturn(benefit);
-        StorefrontController controller = new StorefrontController(catalog,
-                mock(PriceQuoteService.class), mock(CartQuoteService.class));
+        StorefrontController controller = new StorefrontController(catalog, mock(CartQuoteService.class));
 
         assertThat(controller.shippingBenefits()).isSameAs(benefit);
         verify(catalog).shippingBenefits();

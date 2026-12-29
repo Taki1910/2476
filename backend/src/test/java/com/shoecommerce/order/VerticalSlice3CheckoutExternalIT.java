@@ -453,22 +453,29 @@ class VerticalSlice3CheckoutExternalIT {
         HttpResponse<String> legacy = request(a, "/api/v1/orders", "{\"reservationId\":\"" + UUID.randomUUID() + "\"}", "legacy-order");
         assertThat(legacy.statusCode()).isEqualTo(405); // GET /orders now exists; direct POST is still forbidden.
 
-        HttpResponse<String> missingKey = request(a, "/api/v1/orders/checkout", "{\"quoteId\":\"" + quote.id() + "\"}", null);
+        // Retired legacy single-variant checkout endpoint must no longer be mapped.
+        assertThat(request(a, "/api/v1/orders/checkout", "{\"quoteId\":\"" + quote.id() + "\"}", "retired-key").statusCode())
+                .isEqualTo(404);
+
+        var cartDemand = List.of(line(fixture.variant(), 1));
+        var cartQuote = cartPricing.quote(fixture.customerA(), cartDemand);
+        String cartPayload = "{\"quoteId\":\"" + cartQuote.id() + "\",\"items\":[{\"variantId\":\""
+                + fixture.variant() + "\",\"quantity\":1}],\"fulfillment\":{\"type\":\"PICKUP\",\"pickupLocationId\":\""
+                + location(fixture) + "\"}}";
+        HttpResponse<String> missingKey = request(a, "/api/v1/orders/cart-checkout", cartPayload, null);
         assertThat(missingKey.statusCode()).isEqualTo(400);
         assertThat(missingKey.body()).contains("INVALID_IDEMPOTENCY_KEY");
-        HttpResponse<String> malformed = request(a, "/api/v1/orders/checkout", "{}", "api-malformed");
+        HttpResponse<String> malformed = request(a, "/api/v1/orders/cart-checkout", "{}", "api-malformed");
         assertThat(malformed.statusCode()).isEqualTo(400);
         assertThat(malformed.body()).contains("VALIDATION_FAILED");
         clock.advance(Duration.ofMinutes(1));
-        HttpResponse<String> created = request(a, "/api/v1/orders/checkout", "{\"quoteId\":\"" + quote.id() + "\"}", "api-created");
+        HttpResponse<String> created = request(a, "/api/v1/orders/cart-checkout", cartPayload, "api-created");
         assertThat(created.statusCode()).isEqualTo(201);
-        assertThat(created.headers().firstValue("Deprecation").orElseThrow()).matches("@[0-9]+");
-        assertThat(created.headers().firstValue("Link")).contains("</api/v1/orders/cart-checkout>; rel=\"successor-version\"");
         JsonNode order = json.readTree(created.body());
         assertThat(order.get("status").asString()).isEqualTo("PENDING_PAYMENT");
         assertThat(order.get("unitPriceAmount").asLong()).isEqualTo(149_000);
-        assertThat(Instant.parse(order.get("reservationExpiresAt").asString())).isAfter(quote.expiresAt());
-        HttpResponse<String> replay = request(a, "/api/v1/orders/checkout", "{\"quoteId\":\"" + quote.id() + "\"}", "api-created");
+        assertThat(Instant.parse(order.get("reservationExpiresAt").asString())).isAfter(cartQuote.expiresAt());
+        HttpResponse<String> replay = request(a, "/api/v1/orders/cart-checkout", cartPayload, "api-created");
         assertThat(replay.statusCode()).isEqualTo(201);
         assertThat(json.readTree(replay.body()).get("id").asString()).isEqualTo(order.get("id").asString());
         assertThat(a.client.send(HttpRequest.newBuilder(uri("/api/v1/orders/" + order.get("id").asString())).GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);

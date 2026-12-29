@@ -132,7 +132,17 @@ public final class ShoeFitService {
         }
     }
 
-    public static final class FitCapacityException extends RuntimeException {
+    public static final class FitCapacityException extends com.shoecommerce.platform.api.ApiProblemException {
         FitCapacityException() { super("Fit analysis is busy. Please try again shortly."); }
+
+        @Override
+        public org.springframework.http.HttpStatus status() {
+            return org.springframework.http.HttpStatus.TOO_MANY_REQUESTS;
+        }
+
+        @Override
+        public String code() {
+            return "FIT_ANALYSIS_BUSY";
+        }
     }
 }

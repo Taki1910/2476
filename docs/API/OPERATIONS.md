@@ -12,9 +12,8 @@ acknowledgement contract. No GET here authorizes a later mutation.
 | Methods / paths | Request → response authority | Validation, replay, authorization | Consumer / SQL verification |
 |---|---|---|---|
 | GET `/storefront/products`, `/{productId}`, `/hero` | catalog/StorefrontController; StorefrontCatalogService DTOs; optional search `q` | Public published catalog; no exact stock exposure | Storefront/Product views; VerticalSlice2CustomerCatalogExternalIT |
-| POST `/storefront/price-quotes` | `{variantId}` → PriceQuoteService.QuoteView | Customer, server price/version/expiry; quote is not reservation | Legacy single-variant checkout; VerticalSlice3CheckoutExternalIT |
 | POST `/storefront/cart-quotes` | StorefrontController.CartQuoteRequest → CartQuoteService.QuoteView | 1–50 lines, per-line bounds, fulfillment and NONE/CODE/CLAIM validation; no client money; zero payable rejected | CartView; ShippingC1ExternalIT, PromotionC2/C3 suites |
-| POST `/orders/checkout`, `/orders/cart-checkout` | CustomerOrderController.CheckoutRequest / CartCheckoutRequest → OrderView | Owned quote; quantity1–10 on single variant; Idempotency-Key plus command fingerprint; atomic stock/voucher/order commit; stale409 | Cart/Checkout views; VerticalSlice3CheckoutExternalIT |
+| POST `/orders/cart-checkout` | CustomerOrderController.CartCheckoutRequest → OrderView | Owned quote; Idempotency-Key plus command fingerprint; atomic stock/voucher/order commit; stale409 | Cart/Checkout views; VerticalSlice3CheckoutExternalIT |
 | GET `/orders`, `/{orderId}`; POST `/{orderId}/cancel` | OrderPage (page/size), OrderView; cancellation result | Customer ownership; paginated list. Cancel without key is unpaid-owned cancellation; keyed paid cancellation uses eligibility/financial workflow, not an arbitrary status update | Orders/OrderDetail views; VerticalSlice3ExternalIT, VnPayPaymentExternalIT |
 | POST `/orders/{orderId}/payments`; GET `/payment-attempts/{attemptId}` | payment/PaymentAttemptController → InitiationResult / PaymentAttemptView | Owned order; Idempotency-Key; server total; created201/replay200; explicit state guards | OrderDetail/PaymentResult; VnPayPaymentExternalIT |
 | GET `/payments/vnpay/ipn`, `/payments/vnpay/return` | payment/VnPayPaymentController; signed query → acknowledgement / redirect | Signature and stored attempt evidence; event deduplication. Browser return cannot independently mark paid | VNPAY integration; VnPayPaymentExternalIT |
@@ -33,7 +32,6 @@ acknowledgement contract. No GET here authorizes a later mutation.
 | POST `/orders/{orderId}/void/retry` | PickupCancellationController → VoidView | A new reversal requires a definitive prior failure and retains its calculation version. Replaying the same authorized cancellation or retry command can apply saved evidence without another provider reversal | Fulfillment/OrderDetail; VnPayPaymentExternalIT |
 | POST/PUT `/catalog/products`; POST `/catalog/products/{productId}/variants`; POST `/catalog/variants/{variantId}/publish`, `/retire`, `/restore`; GET `/catalog/sellable/variants/{variantId}` | CatalogController identity/variant/lifecycle requests → ProductState/IdResponse/204/PublishedVariant | CATALOG_MANAGE; Product and lifecycle expected versions; unique SKU and active normalized option; publish requires current price and positive on-hand stock | P2B manager workspace; catalog and SQL-gated integration suites |
 | PUT `/pricing/variants/{variantId}` | CatalogController.PriceRequest `{amount}` →204 | PRICE_MANAGE; positive capped VND; close previous price version, append new | Administration harness; VerticalSlice2ExternalIT |
-| PUT `/inventory/variants/{variantId}/locations/{locationId}` | InventoryAdjustmentController.AdjustmentRequest `{onHand,reason}` → AdjustmentResult | Nonnegative onHand, reason1–256, scope and inventory permission, Idempotency-Key; must preserve reserved invariant | Inventory application API; VerticalSlice2ExternalIT |
 | POST `/operations/inventory/variants/{variantId}/locations/{locationId}/receipts` | InventoryReceiptController.ReceiptRequest `{quantity,note?}` → ReceiptResult | Positive quantity, `INVENTORY_ADJUST`, active Location scope, actor-scoped Idempotency-Key; same payload replays200, new receipt201, mismatch409; increases onHand only | Product management inventory UI; `FlywayV34UpgradeExternalIT`; `VerticalSlice2ExternalIT` |
 | GET `/operations/inventory/transfers`, `/options`; POST `/operations/inventory/transfers`, `/{transferId}/dispatch`, `/{transferId}/receive` | InventoryTransferController → up to 100 scoped TransferViews / TransferOptions; create `{sourceLocationId,destinationLocationId,items[{variantId,quantity}]}` | `INVENTORY_TRANSFER` and both exact active Location scopes. Lists prioritize dispatched, draft, then received transfers. Create accepts 1–100 unique positive lines. Actor/key/action/payload idempotency; create201/replay200; full dispatch/receipt only; ADR-0046 | InventoryTransfersView; `FlywayV36UpgradeExternalIT`; `InventoryTransferExternalIT` |
 | GET `/operations/pos/registers`, `/shifts/current`, `/variants?shiftId&sku`, `/sales/{orderId}` | PosController → RegisterView[], ShiftView (204 if none), VariantView, ReceiptView | POS_SELL, scoped owned shift; exact SKU; immutable receipt | PosView; VerticalSlice6PosExternalIT |
@@ -52,18 +50,11 @@ The return collection uses `page` (zero-based) and `size` (1–50), ordered newe
 
 The reversal review distinguishes the original attempt status from its current effective settlement. Only authenticated provider evidence can resolve a claimed ambiguous attempt. If VNPAY supplies no known reversal number or uniquely bound request evidence, the operation stays pending or fenced for provider investigation. A signed response with only an equal amount cannot authorize a correction. The API accepts the signed refund response and stored evidence hashes for this workflow. No route accepts an operator-entered outcome as provider evidence.
 
-## Deprecated endpoints
+## Retired endpoints
 
-The following endpoints remain available with their existing permissions,
-validation, status codes and response bodies. They emit the RFC 9745
-`Deprecation` header and a `Link` header with `rel="successor-version"`.
-A retirement date will be set after callers have been verified.
-After a timeout or uncertain result for a legacy checkout or adjustment, retry
-with the original path, payload and `Idempotency-Key`. Use the replacement path
-when starting a new command. The old and new paths share the idempotency key
-namespace and compute different request fingerprints.
+The following legacy single-variant / unfenced v1 endpoints were retired on 2026-12-29 after being deprecated under RFC 9745:
 
-| Deprecated path | Replacement |
+| Retired path | Replacement |
 |---|---|
 | POST `/storefront/price-quotes` | POST `/storefront/cart-quotes` with one line in `items`. For pickup, set `fulfillment.type` to `PICKUP` and select a location from `pickupLocations` in the response |
 | POST `/orders/checkout` | POST `/orders/cart-checkout` with the new `quoteId`, the same one-line cart, and `fulfillment`. For pickup, set `fulfillment.type` to `PICKUP` and `fulfillment.pickupLocationId` to the location ID selected from the quote response |

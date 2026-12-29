@@ -138,7 +138,7 @@ class ApiExceptionHandlerTest {
 
     @Test
     void mapsProviderUnavailabilityToSafeRetryableContract() {
-        var response = new ApiExceptionHandler().handlePaymentProviderUnavailable(
+        var response = new ApiExceptionHandler().handleApiProblem(
                 new com.shoecommerce.payment.PaymentProviderUnavailableException("private configuration detail"),
                 new ServletWebRequest(new MockHttpServletRequest()));
 
@@ -152,7 +152,7 @@ class ApiExceptionHandlerTest {
 
     @Test
     void mapsQueryDrMismatchWithoutProviderEvidence() {
-        var response = new ApiExceptionHandler().handlePaymentReconciliationMismatch(
+        var response = new ApiExceptionHandler().handleApiProblem(
                 new com.shoecommerce.payment.PaymentReconciliationResultMismatchException(
                         "private signed response and merchant detail"),
                 new ServletWebRequest(new MockHttpServletRequest()));
@@ -169,7 +169,7 @@ class ApiExceptionHandlerTest {
         for (var category : com.shoecommerce.merchandising.MerchandisingAssistant.ProviderFailureCategory.values()) {
             var exception = new com.shoecommerce.merchandising.MerchandisingAssistantUnavailableException(
                     category, new IllegalStateException("secret provider payload"));
-            var response = new ApiExceptionHandler().handleMerchandisingAssistantUnavailable(
+            var response = new ApiExceptionHandler().handleApiProblem(
                     exception, new ServletWebRequest(new MockHttpServletRequest()));
             ProblemDetail problem = (ProblemDetail) response.getBody();
 

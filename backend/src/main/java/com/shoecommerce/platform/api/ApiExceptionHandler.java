@@ -16,11 +16,6 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
-import com.shoecommerce.fitting.ShoeFitService.FitCapacityException;
-import com.shoecommerce.payment.PaymentProviderUnavailableException;
-import com.shoecommerce.payment.PaymentReconciliationResultMismatchException;
-import com.shoecommerce.merchandising.MerchandisingAssistantUnavailableException;
-
 @RestControllerAdvice
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
@@ -53,11 +48,18 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return createResponseEntity(problem, new HttpHeaders(), HttpStatus.FORBIDDEN, request);
     }
 
-    @ExceptionHandler(FitCapacityException.class)
-    ResponseEntity<Object> handleFitCapacity(FitCapacityException exception, WebRequest request) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, exception.getMessage());
-        problem.setProperty("code", "FIT_ANALYSIS_BUSY");
-        return createResponseEntity(problem, new HttpHeaders(), HttpStatus.TOO_MANY_REQUESTS, request);
+    @ExceptionHandler(ApiProblemException.class)
+    ResponseEntity<Object> handleApiProblem(ApiProblemException exception, WebRequest request) {
+        if (exception.logMessage() != null) {
+            if (exception.logError()) {
+                logger.error(exception.logMessage(), exception);
+            } else {
+                logger.warn(exception.logMessage());
+            }
+        }
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(exception.status(), exception.publicDetail());
+        problem.setProperty("code", exception.code());
+        return createResponseEntity(problem, new HttpHeaders(), exception.status(), request);
     }
 
     @Override
@@ -92,35 +94,6 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setProperty("code", exception.code());
         if (!exception.fieldErrors().isEmpty()) problem.setProperty("fieldErrors", exception.fieldErrors());
         return createResponseEntity(problem, new HttpHeaders(), HttpStatus.BAD_REQUEST, request);
-    }
-
-    @ExceptionHandler(PaymentProviderUnavailableException.class)
-    ResponseEntity<Object> handlePaymentProviderUnavailable(PaymentProviderUnavailableException exception, WebRequest request) {
-        logger.error("Payment provider unavailable", exception);
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
-                "Payment provider is temporarily unavailable. Check the current payment status before trying again.");
-        problem.setProperty("code", "PAYMENT_PROVIDER_UNAVAILABLE");
-        return createResponseEntity(problem, new HttpHeaders(), HttpStatus.SERVICE_UNAVAILABLE, request);
-    }
-
-    @ExceptionHandler(PaymentReconciliationResultMismatchException.class)
-    ResponseEntity<Object> handlePaymentReconciliationMismatch(
-            PaymentReconciliationResultMismatchException exception, WebRequest request) {
-        logger.warn("Rejected mismatched VNPAY QueryDr evidence");
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
-                "The VNPAY result could not be matched to this payment attempt.");
-        problem.setProperty("code", "PAYMENT_RECONCILIATION_RESULT_MISMATCH");
-        return createResponseEntity(problem, new HttpHeaders(), HttpStatus.CONFLICT, request);
-    }
-
-    @ExceptionHandler(MerchandisingAssistantUnavailableException.class)
-    ResponseEntity<Object> handleMerchandisingAssistantUnavailable(
-            MerchandisingAssistantUnavailableException exception, WebRequest request) {
-        logger.warn("Merchandising assistant unavailable: " + exception.category());
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
-                "Trợ lý nội dung hiện không khả dụng. Bạn vẫn có thể chỉnh sửa thủ công.");
-        problem.setProperty("code", exception.code());
-        return createResponseEntity(problem, new HttpHeaders(), HttpStatus.SERVICE_UNAVAILABLE, request);
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)

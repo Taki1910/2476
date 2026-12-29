@@ -7,16 +7,13 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import com.shoecommerce.identity.SessionPrincipal;
-import com.shoecommerce.platform.api.LegacyApiDeprecation;
 import com.shoecommerce.fulfillment.PickupCancellationService;
 import com.shoecommerce.fulfillment.PickupFulfillment;
 import com.shoecommerce.platform.api.InvalidRequestException;
+import com.shoecommerce.pricing.CartQuoteService.LineRequest;
 
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Positive;
 
 @RestController
 @RequestMapping("/api/v1/orders")
@@ -25,15 +22,6 @@ public class CustomerOrderController {
     private final PickupCancellationService cancellations;
     public CustomerOrderController(CustomerOrderService orders, PickupCancellationService cancellations) {
         this.orders = orders; this.cancellations = cancellations;
-    }
-
-    @Deprecated
-    @PostMapping("/checkout") @ResponseStatus(HttpStatus.CREATED)
-    CustomerOrderService.OrderView checkout(@AuthenticationPrincipal SessionPrincipal actor,
-            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
-            @Valid @RequestBody CheckoutRequest request, HttpServletResponse response) {
-        LegacyApiDeprecation.mark(response, "/api/v1/orders/cart-checkout");
-        return orders.checkout(actor, request.quoteId(), request.requestedQuantity(), idempotencyKey);
     }
 
     @GetMapping
@@ -51,10 +39,6 @@ public class CustomerOrderController {
         return key == null || key.isBlank() ? orders.cancelOwn(actor, orderId) : cancellations.cancel(actor, orderId, key);
     }
 
-    record CheckoutRequest(@NotNull UUID quoteId, @Positive @Max(10) Long quantity) {
-        long requestedQuantity() { return quantity == null ? 1 : quantity; }
-    }
-
     @PostMapping("/cart-checkout") @ResponseStatus(HttpStatus.CREATED)
     CustomerOrderService.OrderView cartCheckout(@AuthenticationPrincipal SessionPrincipal actor,
             @RequestHeader(name = "Idempotency-Key", required = false) String key,
@@ -69,6 +53,6 @@ public class CustomerOrderController {
 
     record CartCheckoutRequest(@NotNull UUID quoteId,
             @jakarta.validation.constraints.NotEmpty @jakarta.validation.constraints.Size(max = 50)
-            @Valid java.util.List<com.shoecommerce.pricing.CartQuoteService.LineRequest> items,
+            java.util.List<@NotNull @Valid LineRequest> items,
             @NotNull @Valid CustomerOrderService.FulfillmentRequest fulfillment, OnlinePaymentMethod paymentMethod) { }
 }
