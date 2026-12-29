@@ -199,7 +199,7 @@ describe.each(['en', 'vi-VN'] as const)('multi-item component rendering in %s', 
     const html = await render(PeopleAccessView, '/operations/people')
     expect(html).toContain('staff.demo')
     expect(html).toContain(t('Base role'))
-    expect(html).toContain('POS_SELL')
+    expect(html).toContain(t('POS_SELL'))
   })
 })
 

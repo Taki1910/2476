@@ -104,7 +104,7 @@ onMounted(load)
       <div class="people-table-wrap" role="region" tabindex="0" :aria-label="t('Staff access')">
         <table class="people-table">
           <thead><tr><th>{{ t('Staff account') }}</th><th>{{ t('Base role') }}</th><th>{{ t('Location scope') }}</th><th>{{ t('Operational capabilities') }}</th><th>{{ t('Status') }}</th></tr></thead>
-          <tbody><tr v-for="person in visible" :key="person.accountId" :data-selected="selected?.accountId === person.accountId" :aria-selected="selected?.accountId === person.accountId" @click="selectPerson(person)"><th scope="row"><button type="button" @click.stop="selectPerson(person)">{{ person.login }}</button></th><td>{{ t(person.baseRole) }}</td><td>{{ person.assignments.map(scope => scope.locationCode).join(', ') || '—' }}</td><td>{{ person.directCapabilities.map(cap => t(cap)).join(', ') || '—' }}</td><td>{{ t(person.status === 'ENABLED' ? 'Enabled' : 'Disabled') }}</td></tr></tbody>
+          <tbody><tr v-for="person in visible" :key="person.accountId" :data-selected="selected?.accountId === person.accountId" :aria-selected="selected?.accountId === person.accountId" @click="selectPerson(person)"><th scope="row"><button type="button" @click.stop="selectPerson(person)">{{ person.login }}</button></th><td :title="person.baseRole">{{ t(person.baseRole) }}</td><td>{{ person.assignments.map(scope => scope.locationCode).join(', ') || '—' }}</td><td :title="person.directCapabilities.join(', ') || undefined">{{ person.directCapabilities.map(cap => t(cap)).join(', ') || '—' }}</td><td>{{ t(person.status === 'ENABLED' ? 'Enabled' : 'Disabled') }}</td></tr></tbody>
         </table>
       </div>
       <aside v-if="selected" class="people-detail" aria-labelledby="staff-detail-title">

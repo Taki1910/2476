@@ -31,8 +31,10 @@ const saleKey = ref('')
 const cashReceived = ref('')
 const completedTender = ref<{ received: number; change: number }>()
 const lookupInput = ref<HTMLInputElement>()
+const cashInput = ref<HTMLInputElement>()
 const receiptPanel = ref<HTMLElement>()
 const confirmDialog = ref<HTMLDialogElement>()
+const orderCode = (id: string) => `SC-${id.slice(0, 8).toUpperCase()}`
 
 const tender = computed(() => variant.value?.amount === null || variant.value?.amount === undefined
   ? { status: 'empty' as const }
@@ -119,11 +121,15 @@ async function setLookupMode(mode: 'scan' | 'search') {
   await focusLookup()
 }
 
-function chooseCandidate(candidate: PosVariant) {
+async function chooseCandidate(candidate: PosVariant) {
   cashReceived.value = ''
   completedTender.value = undefined
   variant.value = candidate
   saleKey.value = crypto.randomUUID()
+  if (candidate.saleState === 'SELLABLE' && candidate.amount !== null) {
+    await nextTick()
+    cashInput.value?.focus()
+  }
 }
 
 async function resolveBarcode() {
@@ -134,7 +140,7 @@ async function resolveBarcode() {
     const resolved = await operationsApi.posBarcode(shift.value.id, lookupText.value.trim())
     const candidate = acceptScannedCandidate(variant.value, resolved).candidate
     resetLookupResult()
-    chooseCandidate(candidate)
+    await chooseCandidate(candidate)
     lookupText.value = ''
   } catch (reason) {
     lookupError.value = posErrorCopy(reason)
@@ -340,9 +346,9 @@ onMounted(load)
 
             <section v-if="lookupMode === 'search' && candidates.length" class="pos-candidates" aria-labelledby="candidate-title">
               <h3 id="candidate-title">{{ t('Search results') }}</h3>
-              <div class="candidate-list">
-                <button v-for="(candidate, index) in candidates" :key="candidate.id" type="button"
-                  :aria-pressed="variant?.id === candidate.id" :data-active="activeCandidate === index"
+              <div class="candidate-list" role="listbox" :aria-labelledby="'candidate-title'" :aria-activedescendant="activeCandidate >= 0 && candidates[activeCandidate] ? `pos-candidate-${activeCandidate}` : undefined">
+                <button v-for="(candidate, index) in candidates" :id="`pos-candidate-${index}`" :key="candidate.id" type="button"
+                  role="option" :aria-selected="activeCandidate === index" :aria-pressed="variant?.id === candidate.id" :data-active="activeCandidate === index"
                   @focus="activeCandidate = index" @click="chooseCandidate(candidate)">
                   <span><strong>{{ candidate.productName }}</strong><small>{{ candidate.sku }} · {{ t('Size') }} {{ candidate.size }} · {{ t(candidate.color) }}</small></span>
                   <span><strong>{{ t(candidateStateLabel(candidate.saleState)) }}</strong><small>{{ candidate.locationCode }}</small></span>
@@ -361,20 +367,20 @@ onMounted(load)
               <div class="cash-entry">
                 <label id="cash-tender-title" for="cash-received">{{ t('Cash received') }}</label>
                 <div class="cash-input-row">
-                  <input id="cash-received" v-model="cashReceived" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="16"
+                  <input id="cash-received" ref="cashInput" v-model="cashReceived" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="16"
                     autocomplete="off" spellcheck="false" :disabled="selling"
                     :aria-invalid="tender.status === 'invalid' || tender.status === 'insufficient' || undefined"
                     aria-describedby="cash-help cash-status" @keydown="handleCashKeydown" />
                 </div>
                 <div class="quick-cash-row" role="group" :aria-label="t('Quick tender')">
                   <button type="button" class="quick-cash-btn exact" :disabled="selling" @click="setExactCash">{{ t('Exact amount') }}</button>
-                  <button type="button" class="quick-cash-btn" :disabled="selling" @click="addCash(50000)">+50k</button>
-                  <button type="button" class="quick-cash-btn" :disabled="selling" @click="addCash(100000)">+100k</button>
-                  <button type="button" class="quick-cash-btn" :disabled="selling" @click="addCash(200000)">+200k</button>
-                  <button type="button" class="quick-cash-btn" :disabled="selling" @click="addCash(500000)">+500k</button>
-                  <button type="button" class="quick-cash-btn preset" :disabled="selling" @click="setCashPreset(500000)">500k</button>
-                  <button type="button" class="quick-cash-btn preset" :disabled="selling" @click="setCashPreset(1000000)">1M</button>
-                  <button type="button" class="quick-cash-btn preset" :disabled="selling" @click="setCashPreset(2000000)">2M</button>
+                  <button type="button" class="quick-cash-btn" :disabled="selling" :aria-label="t('Add 50,000 VND')" @click="addCash(50000)">+50k</button>
+                  <button type="button" class="quick-cash-btn" :disabled="selling" :aria-label="t('Add 100,000 VND')" @click="addCash(100000)">+100k</button>
+                  <button type="button" class="quick-cash-btn" :disabled="selling" :aria-label="t('Add 200,000 VND')" @click="addCash(200000)">+200k</button>
+                  <button type="button" class="quick-cash-btn" :disabled="selling" :aria-label="t('Add 500,000 VND')" @click="addCash(500000)">+500k</button>
+                  <button type="button" class="quick-cash-btn preset" :disabled="selling" :aria-label="t('500,000 VND')" @click="setCashPreset(500000)">500k</button>
+                  <button type="button" class="quick-cash-btn preset" :disabled="selling" :aria-label="t('1,000,000 VND')" @click="setCashPreset(1000000)">1M</button>
+                  <button type="button" class="quick-cash-btn preset" :disabled="selling" :aria-label="t('2,000,000 VND')" @click="setCashPreset(2000000)">2M</button>
                 </div>
                 <small id="cash-help">{{ t('Enter whole VND only. No separators or decimals.') }}</small>
               </div>
@@ -388,7 +394,10 @@ onMounted(load)
             <div v-if="variant" class="sale-commit">
               <p v-if="variantCanSell"><strong>{{ t(canSell ? 'Cash received. Review the change before completing.' : 'Enter enough cash to complete the sale.') }}</strong><span>{{ t('This completes a paid order and hands over one pair immediately.') }}</span></p>
               <p v-else><strong>{{ t(candidateStateLabel(variant.saleState)) }}</strong><span>{{ t(stateHelp[variant.saleState]) }} {{ t('No cash was taken and no order was created.') }}</span></p>
-              <button type="button" :disabled="!canSell" @click="askSale">{{ t(selling ? 'Completing sale…' : 'Complete cash sale') }}</button>
+              <div class="sale-commit-actions">
+                <button class="text-button" type="button" :disabled="selling" @click="nextSale">{{ t('Clear selection') }}</button>
+                <button type="button" :disabled="!canSell" @click="askSale">{{ t(selling ? 'Completing sale…' : 'Complete cash sale') }}</button>
+              </div>
             </div>
             <p v-if="saleError" class="form-error" role="alert">{{ messageLabel(saleError) }}</p>
           </template>
@@ -411,7 +420,7 @@ onMounted(load)
                 <div v-if="completedTender"><dt>{{ t('Cash received') }}</dt><dd>{{ formatVnd(completedTender.received) }}</dd></div>
                 <div v-if="completedTender"><dt>{{ t('Change due') }}</dt><dd>{{ formatVnd(completedTender.change) }}</dd></div>
                 <div><dt>{{ t('Sold') }}</dt><dd>{{ formatDateTime(receipt.soldAt) }}</dd></div>
-                <div><dt>{{ t('Order') }}</dt><dd>{{ receipt.orderId }}</dd></div>
+                <div><dt>{{ t('Order') }}</dt><dd :title="receipt.orderId">{{ orderCode(receipt.orderId) }}<small class="receipt-uuid">{{ receipt.orderId }}</small></dd></div>
               </dl>
               <p v-if="shiftWarning" class="receipt-warning" role="status">{{ messageLabel(shiftWarning) }}</p>
               <div class="receipt-actions">
@@ -436,8 +445,8 @@ onMounted(load)
           <p class="field-help">{{ t('Expected cash is accepted cash within a cashier shift. Actual counted cash and the difference are not recorded by this workflow.') }}</p>
           <details class="close-shift">
             <summary>{{ t('Close cashier shift') }}</summary>
-            <p>{{ t('Finish the active sale first. Closing prevents any new sale on this shift.') }}</p>
-            <button type="button" :disabled="closing || selling" @click="closeShift">{{ t(closing ? 'Closing shift…' : 'Confirm close shift') }}</button>
+            <p>{{ t(variant && !receipt ? 'Clear or complete the current sale before closing shift.' : 'Finish the active sale first. Closing prevents any new sale on this shift.') }}</p>
+            <button type="button" :disabled="closing || selling || (!!variant && !receipt)" @click="closeShift">{{ t(closing ? 'Closing shift…' : 'Confirm close shift') }}</button>
           </details>
         </aside>
       </div>

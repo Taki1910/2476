@@ -101,7 +101,7 @@ describe('local draft transformations', () => {
     expect(viewSource).toContain('<textarea v-model="activeSection.supportingTextVi" :disabled="!!operation"')
     expect(viewSource).toContain(':disabled="!!operation || !canAdd"')
     expect(viewSource).toContain('if (operation.value || !canAdd.value) return')
-    expect(viewSource).toMatch(/if \(operation\.value\) return\r?\n  sections\.value = removeSection/)
+    expect(viewSource).toMatch(/function remove[\s\S]*?if \(operation\.value\) return[\s\S]*?sections\.value = removeSection/)
     expect(viewSource).toMatch(/if \(operation\.value\) return\r?\n  const validation = validateDraft/)
   })
 })

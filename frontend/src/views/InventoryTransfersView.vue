@@ -35,7 +35,7 @@ const filteredSourceStock = computed(() => {
     : sourceStock.value
 })
 function transferCode(transferId: string) {
-  return `TR-${transferId.slice(0, 8).toUpperCase()}`
+  return /^[0-9a-f]{8}-/i.test(transferId) ? `TR-${transferId.slice(0, 8).toUpperCase()}` : transferId
 }
 function transferUnits(transfer: InventoryTransfer) {
   return transfer.items.reduce((sum, line) => sum + line.requestedQuantity, 0)

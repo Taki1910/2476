@@ -273,3 +273,12 @@
   .catalog-fact-strip div, .catalog-progress-list div, .catalog-identity-facts div { border-right: 0; border-bottom: 1px solid var(--line); }
   .inventory-adjustment-row dl, .inventory-adjustment-row form > div { flex-wrap: wrap; }
 }
+
+.inline-undo-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-block: .75rem; padding: .7rem 1rem; border: 1px solid var(--ink); background: var(--paper); }
+.feedback-region:focus { outline: 2px solid var(--ink); outline-offset: 2px; }
+.transfer-line-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .35rem; }
+.transfer-line-list li { display: flex; flex-wrap: wrap; gap: .25rem .75rem; align-items: baseline; }
+.transfer-line-list span { color: var(--muted-readable); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.sale-commit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.receipt-uuid { display: block; color: var(--muted-readable); font-size: .78rem; font-weight: 500; overflow-wrap: anywhere; }
+.report-scope .text-button { min-height: 44px; }

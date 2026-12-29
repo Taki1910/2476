@@ -83,4 +83,22 @@ describe('notifications', () => {
     expect(html).toContain('Thông báo')
     expect(Object.keys(notificationLabels)).toHaveLength(16)
   })
+
+  it('renders an explicit unavailable state for accounts without customer notification permission', async () => {
+    session.account = { accountId: 'staff-1', login: 'staff@example.test', roles: ['CASHIER'], permissions: ['POS_SELL'] }
+    setLocale('en')
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/notifications', component: NotificationsView },
+        { path: '/', component: { template: '<p>Home</p>' } },
+      ],
+    })
+    await router.push('/notifications')
+    await router.isReady()
+
+    const html = await renderToString(createSSRApp(NotificationsView).use(router))
+    expect(html).toContain('Notifications unavailable')
+    expect(html).toContain('This account does not have customer order notifications.')
+  })
 })
