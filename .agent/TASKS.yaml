@@ -1,4 +1,22 @@
 tasks:
+  TECH-DEBT-P2-20261229:
+    parent_task: null
+    role: p2_tech_debt_remediation_and_asset_optimization
+    owner: /root
+    agent_lifecycle: COMPLETE
+    status: DONE
+    requirement_ids: [REQ-UX-003]
+    depends_on: [TECH-DEBT-P0-P1-20261229]
+    blockers: []
+    next_action: null
+    verification:
+      commits: "ee15007 (WebP assets), d8b1be8 (ApiProblemException/DemoPaymentService/HV000271/retire 3 deprecated routes), dfd957c (ReturnRequestService DAG), 2915beb (split VnPay/cart-flow/styles.css), c1ca72b (VS3 405 assertion)"
+      assets: "frontend/public reduced from 31.29 MB (58 files) to 1.92 MB (42 files)"
+      architecture: "0 platform->domain imports; 0 controller->Repository imports; ReturnRequestService pure acyclic DAG; PermissionCode.FULFILL_PICKUP preserved"
+      backend_unit: "207/207 PASS (0 deprecation/unchecked warnings, 0 Mockito JDK 25 warnings)"
+      sql_acceptance: "156/156 PASS across 10 IT suites on fresh disposable V1-V61 DBs (-Duser.timezone=UTC; VS3 40/40 re-run after c1ca72b); 0 HV000271; Flyway 61/61"
+      frontend: "40/40 files, 504/504 PASS, vue-tsc -b and vite build PASS (0 Vue Router warnings)"
+      preserved: "frontend-review-package/, frontend-review-package-compact/, artifacts/, frontend/test-browser/ux05/, PermissionCode.FULFILL_PICKUP, FINAL_FREEZE.md, PHASE_*_CERTIFICATION.md"
   TECH-DEBT-P0-P1-20261229:
     parent_task: null
     role: p0_p1_tech_debt_remediation
