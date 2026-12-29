@@ -33,13 +33,13 @@ class IdentityAdministrationController {
     }
 
     @PutMapping("/accounts/{accountId}/enabled")
-    boolean enabled(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID accountId, @RequestBody StaffAccessController.Toggle request) {
+    boolean enabled(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID accountId, @Valid @RequestBody StaffAccessController.Toggle request) {
         return identities.setAccountEnabled(actor, accountId, request.active());
     }
 
     @PutMapping("/accounts/{accountId}/permissions/{permission}")
     boolean permission(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID accountId,
-            @PathVariable PermissionCode permission, @RequestBody StaffAccessController.Toggle request) {
+            @PathVariable PermissionCode permission, @Valid @RequestBody StaffAccessController.Toggle request) {
         return identities.setDirectPermission(actor, accountId, permission, request.active());
     }
 

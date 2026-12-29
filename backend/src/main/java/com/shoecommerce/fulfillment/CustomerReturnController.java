@@ -27,8 +27,9 @@ class CustomerReturnController {
 
     @GetMapping
     ReturnRequestService.ReturnPage list(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID orderId,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return returns.listOwn(actor, orderId, page, size);
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) UUID focus) {
+        return returns.listOwn(actor, orderId, page, size, focus);
     }
 
     @PostMapping

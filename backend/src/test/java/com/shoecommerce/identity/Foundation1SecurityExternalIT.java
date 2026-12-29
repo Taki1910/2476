@@ -171,7 +171,10 @@ class Foundation1SecurityExternalIT {
         HttpResponse<String> disabledLogin = login(disabled, "disabled@example.com", PASSWORD);
         assertThat(invalid.statusCode()).isEqualTo(401);
         assertThat(disabledLogin.statusCode()).isEqualTo(401);
-        assertThat(invalid.body()).isEqualTo(disabledLogin.body()).contains("AUTHENTICATION_FAILED");
+        assertThat(invalid.body()).contains("AUTHENTICATION_FAILED").contains("\"correlationId\"");
+        assertThat(disabledLogin.body()).contains("AUTHENTICATION_FAILED").contains("\"correlationId\"");
+        assertThat(invalid.body().replaceAll("\"correlationId\":\"[^\"]+\"", "\"correlationId\":\"<id>\""))
+                .isEqualTo(disabledLogin.body().replaceAll("\"correlationId\":\"[^\"]+\"", "\"correlationId\":\"<id>\""));
 
         BrowserSession operationsBrowser = new BrowserSession();
         assertThat(login(operationsBrowser, "operations@example.com", PASSWORD).statusCode()).isEqualTo(200);

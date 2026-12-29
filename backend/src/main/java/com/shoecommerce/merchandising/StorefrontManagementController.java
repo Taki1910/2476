@@ -8,6 +8,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.validation.Valid;
+
 import com.shoecommerce.identity.SessionPrincipal;
 
 @RestController
@@ -26,20 +28,20 @@ public class StorefrontManagementController {
 
     @PutMapping("/draft")
     StorefrontMerchandisingService.RevisionState save(@AuthenticationPrincipal SessionPrincipal actor,
-            @RequestBody StorefrontMerchandisingService.SaveDraft command) {
+            @Valid @RequestBody StorefrontMerchandisingService.SaveDraft command) {
         return merchandising.saveDraft(actor, command);
     }
 
     @PostMapping("/draft-from-published")
     StorefrontMerchandisingService.RevisionState clonePublished(
             @AuthenticationPrincipal SessionPrincipal actor,
-            @RequestBody StorefrontMerchandisingService.ClonePublished command) {
+            @Valid @RequestBody StorefrontMerchandisingService.ClonePublished command) {
         return merchandising.clonePublished(actor, command);
     }
 
     @PostMapping("/publish")
     StorefrontMerchandisingService.RevisionState publish(@AuthenticationPrincipal SessionPrincipal actor,
-            @RequestBody StorefrontMerchandisingService.PublishDraft command) {
+            @Valid @RequestBody StorefrontMerchandisingService.PublishDraft command) {
         return merchandising.publish(actor, command);
     }
 }

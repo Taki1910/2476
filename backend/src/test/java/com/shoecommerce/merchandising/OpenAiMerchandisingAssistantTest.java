@@ -153,6 +153,29 @@ class OpenAiMerchandisingAssistantTest {
         assertFailure(assistant(true, "secret", Duration.ofMillis(50)), ProviderFailureCategory.TIMEOUT);
     }
 
+    @Test
+    void preservesCustomBaseUrlPathPrefix() throws Exception {
+        for (String suffix : List.of("/proxy", "/proxy/v1")) {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            AtomicReference<String> path = new AtomicReference<>();
+            server.createContext("/proxy/v1/responses", exchange -> {
+                path.set(exchange.getRequestURI().getPath());
+                write(exchange, 200, response("{\"intent\":\"SEARCH\",\"query\":\"mẫu giày\",\"explanation\":\"Tìm kiếm.\"}"));
+            });
+            server.start();
+            try {
+                URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + suffix);
+                var client = new OpenAiMerchandisingAssistant(true, "test-secret", "gpt-6-luna", base,
+                        Duration.ofSeconds(2), json, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build());
+                client.interpretIntent("mẫu giày");
+                assertThat(path).hasValue("/proxy/v1/responses");
+            } finally {
+                server.stop(0);
+                server = null;
+            }
+        }
+    }
+
     private void assertFailure(OpenAiMerchandisingAssistant assistant, ProviderFailureCategory expected) {
         assertThatThrownBy(() -> assistant.interpretIntent("mẫu đang giảm giá"))
                 .isInstanceOf(ProviderFailure.class)

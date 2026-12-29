@@ -21,6 +21,7 @@ import com.shoecommerce.inventory.InventoryReservationService;
 import com.shoecommerce.order.CustomerOrder;
 import com.shoecommerce.order.CustomerOrderRepository;
 import com.shoecommerce.platform.api.BusinessConflictException;
+import com.shoecommerce.platform.api.ResourceNotFoundException;
 
 @Service
 public class PaymentAttemptService {
@@ -58,7 +59,7 @@ public class PaymentAttemptService {
         // ponytail: reuse the per-account command fence; separate key rows only if contention warrants it.
         accounts.findByPublicIdForUpdate(actor.publicId()).orElseThrow();
         CustomerOrder order = orders.findLockedByPublicId(orderId)
-                .orElseThrow(() -> new IllegalArgumentException("Order not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("ORDER_NOT_FOUND", "Order not found."));
         CustomerOrder.PaymentFacts facts = order.paymentFacts();
         ownership.requireOwnership(actor, facts.ownerAccountId());
         if (!order.allowsVnPay()) {
@@ -106,7 +107,7 @@ public class PaymentAttemptService {
     public PaymentAttemptView readOwn(SessionPrincipal actor, UUID attemptId) {
         authorization.requirePermission(actor, PermissionCode.PAYMENT_INITIATE);
         PaymentAttempt attempt = attempts.findByPublicId(attemptId)
-                .orElseThrow(() -> new IllegalArgumentException("Payment attempt not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("PAYMENT_ATTEMPT_NOT_FOUND", "Payment attempt not found."));
         ownership.requireOwnership(actor, attempt.ownerAccountPublicId());
         return view(attempt);
     }

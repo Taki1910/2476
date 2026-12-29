@@ -58,7 +58,10 @@ final class OpenAiMerchandisingAssistant implements MerchandisingAssistant {
         this.enabled = enabled;
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.model = model == null || model.isBlank() ? "gpt-6-luna" : model.trim();
-        this.endpoint = baseUrl.resolve("/v1/responses");
+        String base = baseUrl.toString().replaceFirst("/+$", "");
+        String path = baseUrl.getRawPath();
+        boolean versioned = path != null && path.replaceFirst("/+$", "").endsWith("/v1");
+        this.endpoint = URI.create(base + (versioned ? "/" : "/v1/")).resolve("responses");
         this.timeout = timeout;
         this.json = json;
         this.http = http;
