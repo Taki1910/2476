@@ -13,6 +13,7 @@ import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.branch.Location;
 import com.shoecommerce.branch.LocationRepository;
 import com.shoecommerce.inventory.InventoryReservationService;
+import com.shoecommerce.notification.NotificationIntents;
 import com.shoecommerce.order.CustomerOrder;
 import com.shoecommerce.order.CustomerOrderRepository;
 import com.shoecommerce.promotion.PromotionService;
@@ -27,16 +28,18 @@ public class VerifiedPaymentResultService {
     private final AuditWriter audit;
     private final Clock clock;
     private final PromotionService promotions;
+    private final NotificationIntents intents;
     private final TransactionTemplate transactions;
 
     VerifiedPaymentResultService(PaymentAttemptRepository attempts, PaymentRepository payments,
             CustomerOrderRepository orders, InventoryReservationService reservations,
             LocationRepository locations, AuditWriter audit, Clock clock, PromotionService promotions,
-            PlatformTransactionManager transactionManager) {
+            NotificationIntents intents, PlatformTransactionManager transactionManager) {
         this.transactions = new TransactionTemplate(transactionManager);
         this.attempts = attempts; this.payments = payments; this.orders = orders;
         this.reservations = reservations; this.locations = locations; this.audit = audit; this.clock = clock;
         this.promotions=promotions;
+        this.intents = intents;
     }
 
     public Result apply(PaymentProvider.VerifiedResult result) {
@@ -99,11 +102,15 @@ public class VerifiedPaymentResultService {
             promotions.redeem(orderId,now);
             order.markPaid(now);
             audit(location, attempt, orderId, "PAYMENT_SUCCEEDED", result);
+            intents.record(orderId, "PAYMENT_RECEIVED", attempt.publicId());
             return Result.APPLIED;
         }
 
         if (commitment == InventoryReservationService.PaymentCommit.EXPIRED_RELEASED) promotions.release(orderId, now);
-        if (order.paymentFacts().pendingPayment()) order.expire(now);
+        if (order.paymentFacts().pendingPayment()) {
+            order.expire(now);
+            intents.record(orderId, "ORDER_CANCELLED", orderId);
+        }
         attempt.requireReview(result, now);
         audit(location, attempt, orderId, "PAYMENT_REVIEW_REQUIRED", result);
         return Result.APPLIED;

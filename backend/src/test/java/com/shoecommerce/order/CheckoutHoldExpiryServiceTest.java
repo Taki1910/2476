@@ -34,7 +34,8 @@ class CheckoutHoldExpiryServiceTest {
                 Clock.fixed(Instant.parse("2026-09-28T00:00:00Z"), ZoneOffset.UTC),
                 mock(PlatformTransactionManager.class), mock(PromotionService.class), jdbc,
                 mock(com.shoecommerce.fulfillment.ExchangeHoldExpiryService.class),
-                mock(com.shoecommerce.fulfillment.PickupFulfillmentService.class));
+                mock(com.shoecommerce.fulfillment.PickupFulfillmentService.class),
+                mock(com.shoecommerce.notification.NotificationIntents.class));
 
         service.expireRelevant(null);
 

@@ -24,6 +24,7 @@ import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.inventory.InventoryReservationService;
 import com.shoecommerce.inventory.StockMovement;
 import com.shoecommerce.inventory.StockMovementRepository;
+import com.shoecommerce.notification.NotificationIntents;
 import com.shoecommerce.order.OnlinePaymentMethod;
 import com.shoecommerce.pos.OnlineCashSettlementService;
 import com.shoecommerce.promotion.PromotionService;
@@ -50,14 +51,16 @@ public class PickupFulfillmentService {
     private final com.shoecommerce.identity.UserAccountRepository accounts;
     private final TransactionTemplate transactions;
     private final CheckoutHoldExpiryService expiry;
+    private final NotificationIntents intents;
 
     public PickupFulfillmentService(PickupFulfillmentRepository fulfillments, CustomerOrderRepository orders,
             BranchRepository branches, LocationRepository locations, PaymentAttemptService payments,
             InventoryReservationService reservations, AuthorizationPolicy authorization, AuditWriter audit,
             StockMovementRepository movements, Clock clock, com.shoecommerce.identity.UserAccountRepository accounts,
             PlatformTransactionManager transactionManager, OnlineCashSettlementService settlement,
-            PromotionService promotions, @Lazy CheckoutHoldExpiryService expiry) {
+            PromotionService promotions, @Lazy CheckoutHoldExpiryService expiry, NotificationIntents intents) {
         this.expiry = expiry;
+        this.intents = intents;
         this.settlement = settlement;
         this.promotions = promotions;
         this.fulfillments = fulfillments; this.orders = orders; this.branches = branches; this.locations = locations;
@@ -162,6 +165,9 @@ public class PickupFulfillmentService {
         catch (IllegalStateException exception) { throw new BusinessConflictException("PICKUP_NOT_PREPARABLE", exception.getMessage()); }
         audit.append(actor, "PICKUP_PREPARED", "PICKUP_FULFILLMENT", fulfillment.publicId(),
                 fulfillment.branch().id(), fulfillment.location().id(), Map.of("orderId", orderId));
+        if (fulfillment.fulfillmentType() == PickupFulfillment.Type.PICKUP) {
+            intents.record(orderId, "READY_FOR_PICKUP", fulfillment.publicId());
+        }
         return view(fulfillment);
     }
 
@@ -204,6 +210,7 @@ public class PickupFulfillmentService {
         audit.append(actor, "PICKUP_HANDED_OVER", "PICKUP_FULFILLMENT", fulfillment.publicId(),
                 fulfillment.branch().id(), fulfillment.location().id(), Map.of("orderId", orderId,
                         "items", stocks, "onHandDelta", -facts.quantity(), "reservedDelta", -facts.quantity()));
+        intents.record(orderId, "PICKED_UP", fulfillment.publicId());
         return view(fulfillment);
     }
 
@@ -239,6 +246,7 @@ public class PickupFulfillmentService {
             catch (IllegalStateException exception) { throw new BusinessConflictException("DELIVERY_NOT_READY", exception.getMessage()); }
             audit.append(actor, "COD_DISPATCHED", "FULFILLMENT", fulfillmentId,
                     fulfillment.branch().id(), fulfillment.location().id(), Map.of("orderId", facts.orderId()));
+            intents.record(facts.orderId(), "OUT_FOR_DELIVERY", fulfillment.publicId());
             return view(fulfillment);
         }
         if (!facts.paid()) throw new BusinessConflictException("ORDER_NOT_PAID", "Only a paid Order can be dispatched.");
@@ -252,6 +260,7 @@ public class PickupFulfillmentService {
         audit.append(actor, "DELIVERY_DISPATCHED", "FULFILLMENT", fulfillment.publicId(),
                 fulfillment.branch().id(), fulfillment.location().id(), Map.of("orderId", facts.orderId(),
                         "items", stocks, "onHandDelta", -facts.quantity(), "reservedDelta", -facts.quantity()));
+        intents.record(facts.orderId(), "OUT_FOR_DELIVERY", fulfillment.publicId());
         return view(fulfillment);
     }
 
@@ -282,6 +291,7 @@ public class PickupFulfillmentService {
         catch (IllegalStateException exception) { throw new BusinessConflictException("DELIVERY_NOT_DISPATCHED", exception.getMessage()); }
         audit.append(actor, "DELIVERY_COMPLETED", "FULFILLMENT", fulfillment.publicId(),
                 fulfillment.branch().id(), fulfillment.location().id(), Map.of("orderId", order.publicId()));
+        intents.record(order.publicId(), "DELIVERED", fulfillment.publicId());
         return view(fulfillment);
     }
 
@@ -372,6 +382,7 @@ public class PickupFulfillmentService {
             audit.append(actor, cod ? "DELIVERY_COMPLETED" : "PICKUP_HANDED_OVER", "FULFILLMENT", id,
                     f.branch().id(), f.location().id(), Map.of("orderId", facts.orderId(), "items", stocks,
                             "onHandDelta", -facts.quantity(), "reservedDelta", -facts.quantity()));
+            intents.record(facts.orderId(), cod ? "DELIVERED" : "PICKED_UP", id);
             return view(f);
         });
     }
@@ -403,6 +414,7 @@ public class PickupFulfillmentService {
             f.refuse(actor.publicId(), key, now);
             audit.append(actor, "COD_REFUSED", "FULFILLMENT", id, f.branch().id(), f.location().id(),
                     Map.of("orderId", order.publicId(), "reservedDelta", -facts.quantity()));
+            intents.record(order.publicId(), "ORDER_CANCELLED", id);
             return view(f);
         });
     }

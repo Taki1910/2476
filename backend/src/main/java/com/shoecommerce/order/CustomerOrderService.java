@@ -28,6 +28,7 @@ import com.shoecommerce.identity.PermissionCode;
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.identity.UserAccountRepository;
 import com.shoecommerce.inventory.InventoryReservationService;
+import com.shoecommerce.notification.NotificationIntents;
 import com.shoecommerce.payment.PaymentAttemptService;
 import com.shoecommerce.fulfillment.PickupPresentationService;
 import com.shoecommerce.fulfillment.PickupFulfillment;
@@ -64,14 +65,17 @@ public class CustomerOrderService {
     private final TransactionTemplate transactions;
     private final TransactionTemplate reads;
     private final CheckoutHoldExpiryService expiry;
+    private final NotificationIntents intents;
 
     public CustomerOrderService(CustomerOrderRepository orders, InventoryReservationService reservations, PaymentAttemptService payments,
             ProductVariantRepository variants, VariantPriceRepository prices, LocationRepository locations,
             AuthorizationPolicy authorization, OwnershipPolicy ownership, AuditWriter audit, Clock clock,
             PriceQuoteService priceQuotes, UserAccountRepository accounts, PickupPresentationService pickupPresentation,
             CartQuoteService cartQuotes, PickupFulfillmentService fulfillments, PromotionService promotions,
-            AddressResolver addresses, PlatformTransactionManager transactionManager, CheckoutHoldExpiryService expiry) {
+            AddressResolver addresses, PlatformTransactionManager transactionManager, CheckoutHoldExpiryService expiry,
+            NotificationIntents intents) {
         this.expiry = expiry;
+        this.intents = intents;
         this.transactions = new TransactionTemplate(transactionManager);
         this.reads = new TransactionTemplate(transactionManager);
         this.reads.setReadOnly(true);
@@ -172,6 +176,7 @@ public class CustomerOrderService {
                 Map.of("cartQuoteId", quoteId, "itemCount", lines.size(), "totalAmount", order.totalAmount(), "currency", "VND",
                         "reservationIds", order.paymentFacts().reservationIds(), "fulfillmentType", intent.type().name(),
                         "paymentMethod", method.name()));
+        intents.record(order.publicId(), "ORDER_CONFIRMED", order.publicId());
         return view(order);
     }
 
@@ -229,6 +234,7 @@ public class CustomerOrderService {
         audit.append(actor, "ORDER_CREATED", "ORDER", order.publicId(), location.branchId(), location.id(),
                 Map.of("reservationId", adoption.reservationId(), "quoteId", quote.quoteId(),
                         "priceVersionId", quote.priceVersionId(), "unitPrice", quote.amount(), "quantity", quantity, "currency", quote.currency()));
+        intents.record(order.publicId(), "ORDER_CONFIRMED", order.publicId());
         return view(order);
     }
 
@@ -265,6 +271,7 @@ public class CustomerOrderService {
         Location location = locations.findByPublicId(adoption.locationId()).filter(Location::enabled).orElseThrow(() -> new IllegalStateException("Location is not enabled"));
         CustomerOrder order = orders.save(CustomerOrder.create(actor.publicId(), adoption.branchId(), adoption.reservationId(), adoption.variantId(), adoption.locationId(), adoption.quantity(), price.amount(), clock.instant()));
         audit.append(actor, "ORDER_CREATED", "ORDER", order.publicId(), location.branchId(), location.id(), Map.of("reservationId", reservationId, "unitPrice", price.amount(), "quantity", adoption.quantity(), "currency", "VND"));
+        intents.record(order.publicId(), "ORDER_CONFIRMED", order.publicId());
         return view(order);
     }
 
@@ -305,6 +312,7 @@ public class CustomerOrderService {
         order.cancel(clock.instant());
         Location location = locations.findByPublicId(order.paymentFacts().locationId()).orElseThrow(() -> new IllegalStateException("Order location not found"));
         audit.append(actor, "ORDER_CANCELLED", "ORDER", order.publicId(), location.branchId(), location.id(), Map.of("reservationIds", order.paymentFacts().reservationIds()));
+        intents.record(order.publicId(), "ORDER_CANCELLED", order.publicId());
         return view(order);
     }
 

@@ -14,6 +14,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.shoecommerce.inventory.InventoryReservationService;
+import com.shoecommerce.notification.NotificationIntents;
 import com.shoecommerce.fulfillment.ExchangeHoldExpiryService;
 import com.shoecommerce.fulfillment.PickupFulfillmentService;
 import com.shoecommerce.payment.PaymentAttemptService;
@@ -30,11 +31,12 @@ public class CheckoutHoldExpiryService {
     private final JdbcTemplate jdbc;
     private final ExchangeHoldExpiryService exchangeExpiry;
     private final PickupFulfillmentService fulfillments;
+    private final NotificationIntents intents;
 
     public CheckoutHoldExpiryService(CustomerOrderRepository orders, InventoryReservationService reservations,
             PaymentAttemptService payments, Clock clock, PlatformTransactionManager transactionManager,
             PromotionService promotions, JdbcTemplate jdbc, ExchangeHoldExpiryService exchangeExpiry,
-            PickupFulfillmentService fulfillments) {
+            PickupFulfillmentService fulfillments, NotificationIntents intents) {
         this.orders = orders; this.reservations = reservations; this.payments = payments; this.clock = clock;
         transaction = new TransactionTemplate(transactionManager);
         transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -42,6 +44,7 @@ public class CheckoutHoldExpiryService {
         this.jdbc = jdbc;
         this.exchangeExpiry = exchangeExpiry;
         this.fulfillments = fulfillments;
+        this.intents = intents;
     }
 
     void expirePickupsForOwner(UUID ownerId) {
@@ -132,6 +135,7 @@ public class CheckoutHoldExpiryService {
                 promotions.release(orderId, now);
                 reservations.expireAdoptedForOrder(order.paymentFacts().reservationIds(), now);
                 order.expire(now);
+                intents.record(orderId, "ORDER_CANCELLED", orderId);
                 return true;
             }));
         }

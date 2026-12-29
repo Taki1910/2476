@@ -19,6 +19,7 @@ import com.shoecommerce.identity.UserAccountRepository;
 import com.shoecommerce.inventory.InventoryReservationService;
 import com.shoecommerce.inventory.StockMovement;
 import com.shoecommerce.inventory.StockMovementRepository;
+import com.shoecommerce.notification.NotificationIntents;
 import com.shoecommerce.order.CustomerOrder;
 import com.shoecommerce.order.CustomerOrderRepository;
 import com.shoecommerce.payment.VoidService;
@@ -37,15 +38,17 @@ public class PickupCancellationTransactionService {
     private final AuditWriter audit;
     private final Clock clock;
     private final UserAccountRepository accounts;
+    private final NotificationIntents intents;
 
     PickupCancellationTransactionService(CustomerOrderRepository orders, PickupFulfillmentRepository fulfillments,
             BranchRepository branches, LocationRepository locations, AuthorizationPolicy authorization,
             VoidService voids, InventoryReservationService reservations, StockMovementRepository movements,
-            AuditWriter audit, Clock clock, UserAccountRepository accounts) {
+            AuditWriter audit, Clock clock, UserAccountRepository accounts, NotificationIntents intents) {
         this.orders = orders; this.fulfillments = fulfillments; this.branches = branches; this.locations = locations;
         this.authorization = authorization; this.voids = voids; this.reservations = reservations;
         this.movements = movements; this.audit = audit; this.clock = clock;
         this.accounts = accounts;
+        this.intents = intents;
     }
 
     @Transactional
@@ -96,6 +99,7 @@ public class PickupCancellationTransactionService {
                 fulfillment.branch().id(), fulfillment.location().id(), Map.of("fulfillmentId", fulfillment.publicId(),
                         "voidOperationId", financial.operationId(), "onHandDelta", 0,
                         "reservedDelta", -facts.quantity(), "itemCount", restored.size()));
+        intents.record(orderId, "ORDER_CANCELLED", fulfillment.publicId());
         return new Result(financial, fulfillment.publicId());
     }
 

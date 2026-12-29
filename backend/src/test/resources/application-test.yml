@@ -28,3 +28,7 @@ payment:
     pay-url: https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
     return-url: http://localhost/api/v1/payments/vnpay/return
     frontend-result-url: http://localhost/payment/result
+
+notifications:
+  worker:
+    enabled: false

@@ -9,6 +9,7 @@ import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.PermissionCode;
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.inventory.InventoryReservationService;
+import com.shoecommerce.notification.NotificationIntents;
 import com.shoecommerce.order.CustomerOrder;
 import com.shoecommerce.order.OnlinePaymentMethod;
 import com.shoecommerce.platform.api.BusinessConflictException;
@@ -28,17 +29,19 @@ public class OnlineCashSettlementService {
     private final InventoryReservationService reservations;
     private final PromotionService promotions;
     private final AuditWriter audit;
+    private final NotificationIntents intents;
     private final Clock clock;
 
     public OnlineCashSettlementService(CashierShiftRepository shifts, CashTenderRepository tenders,
             AuthorizationPolicy authorization, InventoryReservationService reservations,
-            PromotionService promotions, AuditWriter audit, Clock clock) {
+            PromotionService promotions, AuditWriter audit, NotificationIntents intents, Clock clock) {
         this.shifts = shifts;
         this.tenders = tenders;
         this.authorization = authorization;
         this.reservations = reservations;
         this.promotions = promotions;
         this.audit = audit;
+        this.intents = intents;
         this.clock = clock;
     }
 
@@ -79,6 +82,7 @@ public class OnlineCashSettlementService {
         audit.append(actor, "ONLINE_CASH_COLLECTED", "CASH_TENDER", tender.publicId(), location.branchId(), location.id(),
                 Map.of("orderId", order.publicId(), "shiftId", shiftId, "registerId", shift.register().publicId(),
                         "method", method.name(), "amount", amount, "currency", facts.currency()));
+        intents.record(order.publicId(), "PAYMENT_RECEIVED", tender.publicId());
     }
 
     public void requireReceipt(SessionPrincipal actor, CustomerOrder order, UUID shiftId, long amount) {
