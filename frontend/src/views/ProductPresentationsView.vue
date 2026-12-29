@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import '../operations-ui'
 import { operationsApi } from '../operations-api'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { ApiError, type ProductPresentationReference } from '../api'
 import ProductPresentationSummary from '../components/ProductPresentationSummary.vue'
 import { locale, t } from '../i18n'
@@ -24,6 +24,9 @@ const error = ref('')
 const fieldError = ref('')
 const success = ref('')
 const conflict = ref(false)
+const confirmDialog = ref<HTMLDialogElement>()
+const pendingDialog = ref<{ kind: 'publish' | 'leave' | 'switch-product'; nextProductId?: string }>()
+let resolveLeave: ((allow: boolean) => void) | undefined
 let loadVersion = 0
 
 const dirty = computed(() => summaryVi.value !== savedVi.value || summaryEn.value !== savedEn.value)
@@ -80,7 +83,17 @@ async function load() {
 }
 
 async function selectProduct(event: Event) {
-  productId.value = (event.target as HTMLSelectElement).value
+  const select = event.target as HTMLSelectElement
+  const nextId = select.value
+  if (nextId === productId.value) return
+  if (dirty.value) {
+    select.value = productId.value
+    pendingDialog.value = { kind: 'switch-product', nextProductId: nextId }
+    await nextTick()
+    confirmDialog.value?.showModal()
+    return
+  }
+  productId.value = nextId
   await loadState()
 }
 
@@ -131,6 +144,16 @@ async function publish() {
   if (!canPublish.value || !draft || operation.value) {
     error.value = t('Complete both languages and save the draft before publishing.'); return
   }
+  pendingDialog.value = { kind: 'publish' }
+  await nextTick()
+  confirmDialog.value?.showModal()
+}
+
+async function performPublish() {
+  const draft = management.value?.draft
+  if (!canPublish.value || !draft || operation.value) {
+    error.value = t('Complete both languages and save the draft before publishing.'); return
+  }
   operation.value = 'publish'; error.value = ''; fieldError.value = ''; success.value = ''; conflict.value = false
   try {
     const published = await operationsApi.publishProductPresentation(productId.value, {
@@ -146,6 +169,42 @@ async function publish() {
     else fieldError.value = problemCopy(reason)
   } finally { operation.value = null }
 }
+
+function closeDialog() {
+  const wasLeave = pendingDialog.value?.kind === 'leave'
+  pendingDialog.value = undefined
+  confirmDialog.value?.close()
+  if (wasLeave && resolveLeave) {
+    resolveLeave(false)
+    resolveLeave = undefined
+  }
+}
+
+async function confirmDialogAction() {
+  const pending = pendingDialog.value
+  pendingDialog.value = undefined
+  confirmDialog.value?.close()
+  if (!pending) return
+  if (pending.kind === 'publish') {
+    await performPublish()
+  } else if (pending.kind === 'switch-product' && pending.nextProductId) {
+    productId.value = pending.nextProductId
+    await loadState()
+  } else if (pending.kind === 'leave' && resolveLeave) {
+    resolveLeave(true)
+    resolveLeave = undefined
+  }
+}
+
+onBeforeRouteLeave(async () => {
+  if (!dirty.value) return true
+  return await new Promise<boolean>(async resolve => {
+    resolveLeave = resolve
+    pendingDialog.value = { kind: 'leave' }
+    await nextTick()
+    confirmDialog.value?.showModal()
+  })
+})
 
 function beforeUnload(event: BeforeUnloadEvent) {
   if (!dirty.value) return
@@ -181,7 +240,7 @@ onBeforeUnmount(() => { ++loadVersion; window.removeEventListener('beforeunload'
         <div><dt>{{ t('Editor state') }}</dt><dd :data-dirty="dirty">{{ t(dirty ? 'Unsaved changes' : 'Saved') }}</dd></div>
       </dl>
       <div class="storefront-commit-actions">
-        <button v-if="management && !management.draft" class="secondary-button" type="button" :disabled="!!operation" @click="edit">{{ t(operation === 'edit' ? 'Opening draft…' : 'Edit') }}</button>
+        <button v-if="management && !management.draft" class="secondary-button" type="button" :disabled="!!operation" @click="edit">{{ t(operation === 'edit' ? 'Opening draft…' : 'Create draft to edit') }}</button>
         <button v-else class="secondary-button" type="button" :disabled="!!operation || !dirty" @click="save">{{ t(operation === 'save' ? 'Saving…' : 'Save Draft') }}</button>
         <button class="primary-button" type="button" :disabled="!!operation || !canPublish" @click="publish">{{ t(operation === 'publish' ? 'Publishing…' : 'Publish') }}</button>
       </div>
@@ -230,5 +289,16 @@ onBeforeUnmount(() => { ++loadVersion; window.removeEventListener('beforeunload'
         </div>
       </aside>
     </div>
+
+    <dialog v-if="pendingDialog" ref="confirmDialog" class="terminal-dialog" aria-labelledby="presentation-dialog-title" aria-describedby="presentation-dialog-description" @cancel="closeDialog">
+      <form method="dialog" @submit.prevent>
+        <h2 id="presentation-dialog-title">{{ t(pendingDialog.kind === 'publish' ? 'Confirm publication' : 'Discard local edits?') }}</h2>
+        <p id="presentation-dialog-description">{{ t(pendingDialog.kind === 'publish' ? 'Publishing replaces the live product summary with this saved revision.' : 'You have unsaved changes. Leaving now discards your local edits.') }}</p>
+        <div>
+          <button class="text-button" type="button" @click="closeDialog">{{ t('Keep editing') }}</button>
+          <button class="primary-button" type="button" @click="confirmDialogAction">{{ t(pendingDialog.kind === 'publish' ? 'Publish' : 'Leave without saving') }}</button>
+        </div>
+      </form>
+    </dialog>
   </div>
 </template>

@@ -42,7 +42,7 @@ async function submit() {
       <label for="password">{{ t('Password') }}</label>
       <div class="password-field">
         <input id="password" v-model="form.password" name="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required :aria-describedby="errorMessage ? 'login-error' : undefined" />
-        <button type="button" class="password-toggle" :aria-pressed="showPassword" :aria-label="t(showPassword ? 'Hide' : 'Show')" @click="showPassword = !showPassword">{{ t(showPassword ? 'Hide' : 'Show') }}</button>
+        <button type="button" class="password-toggle" :aria-pressed="showPassword" :aria-label="t(showPassword ? 'Hide password' : 'Show password')" @click="showPassword = !showPassword">{{ t(showPassword ? 'Hide' : 'Show') }}</button>
       </div>
       <p v-if="errorMessage" id="login-error" class="form-error" role="alert">{{ errorMessage }}</p>
       <button class="primary-button" type="submit" :disabled="form.busy">{{ t(form.busy ? 'Signing in…' : 'Sign in') }}</button>
