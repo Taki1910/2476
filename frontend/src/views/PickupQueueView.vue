@@ -25,6 +25,8 @@ const visibleTasks = computed(() => normalTasks.value.filter(task => filter.valu
   || filter.value === 'ACTION' && !['HANDED_OVER', 'DELIVERED', 'CANCELLED'].includes(pickupDisplayState(task))
   || pickupDisplayState(task) === filter.value))
 const counts = computed(() => Object.fromEntries(['PENDING', 'PICKING', 'PREPARED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'HANDED_OVER'].map(status => [status, normalTasks.value.filter(task => pickupDisplayState(task) === status).length])))
+const filterCount = (value: typeof filter.value) => value === 'ALL' ? normalTasks.value.length : value === 'ACTION' ? actionable.value.length : (counts.value[value] ?? 0)
+const orderCode = (orderId: string) => `SC-${orderId.slice(0, 8).toUpperCase()}`
 
 async function load() {
   loading.value = true; error.value = ''
@@ -43,8 +45,8 @@ onMounted(load)
 <template>
   <div class="operations-page">
     <header class="operations-heading">
-      <div><h1>{{ t('What needs action?') }}</h1></div>
-      <p>{{ t('Pickup and delivery orders in your assigned locations.') }}</p>
+      <div><h1>{{ t('What needs action?') }}</h1><p>{{ t('Pickup and delivery orders in your assigned locations.') }}</p></div>
+      <button class="text-button" type="button" :disabled="loading" @click="load">{{ t('Refresh') }}</button>
     </header>
 
     <ReturnWorkQueue v-if="hasPermission('FULFILL_ORDER')" />
@@ -68,7 +70,7 @@ onMounted(load)
       </dl>
       <p class="report-note">{{ t('Needs action includes awaiting acceptance, picking, prepared and out for delivery. Recovery records are counted separately.') }}</p>
       <div class="queue-filters" role="group" :aria-label="t('Filter fulfillment queue')">
-        <button v-for="item in filters" :key="item.value" type="button" :aria-pressed="filter === item.value" @click="filter = item.value">{{ t(item.label) }}</button>
+        <button v-for="item in filters" :key="item.value" type="button" :aria-pressed="filter === item.value" @click="filter = item.value">{{ t(item.label) }} ({{ filterCount(item.value) }})</button>
       </div>
       <p class="queue-summary" aria-live="polite">{{ t('{shown} shown · {total} normal tasks', { shown: visibleTasks.length, total: normalTasks.length }) }}</p>
       <ol class="pickup-list">
@@ -77,7 +79,7 @@ onMounted(load)
             <div class="pickup-priority"><span :data-status="pickupDisplayState(task)"></span>{{ label(pickupDisplayState(task)) }}</div>
             <div class="pickup-item"><strong>{{ t(task.fulfillmentType === 'DELIVERY' ? 'Delivery' : 'Pickup') }} · {{ t('{variants} variants · {quantity} units', { variants: task.itemCount, quantity: task.quantity }) }}</strong><span v-if="task.orderStatus === 'PENDING_PAYMENT'">{{ t(task.paymentMethod === 'COD' ? 'Cash on delivery' : 'Pay at pickup') }}</span><span v-for="item in task.items" :key="item.sku">{{ item.sku }} · {{ t('Size') }} {{ item.size }}<template v-if="item.color"> · {{ t(item.color) }}</template> · {{ t('Quantity') }} {{ item.quantity }}</span><time v-if="task.createdAt" :datetime="task.createdAt">{{ formatDateTime(task.createdAt) }}</time></div>
             <div class="pickup-location"><strong>{{ t(task.locationName) }}</strong><span>{{ task.branchCode }} / {{ task.locationCode }}</span></div>
-            <code>{{ task.orderId.slice(0, 8) }}</code>
+            <code :title="task.orderId">{{ orderCode(task.orderId) }}</code>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
           </RouterLink>
         </li>
@@ -90,7 +92,7 @@ onMounted(load)
           <li v-for="task in recoveryTasks" :key="task.orderId">
             <RouterLink :to="`/operations/fulfillments/${task.orderId}`" class="pickup-row">
               <div class="pickup-priority"><span data-status="NOT_CREATED"></span>{{ label('NOT_CREATED') }}</div>
-              <div class="pickup-item"><strong>{{ t('{variants} variants · {quantity} units', { variants: task.itemCount, quantity: task.quantity }) }}</strong><code>{{ task.orderId }}</code></div>
+              <div class="pickup-item"><strong>{{ t('{variants} variants · {quantity} units', { variants: task.itemCount, quantity: task.quantity }) }}</strong><code :title="task.orderId">{{ orderCode(task.orderId) }}</code></div>
               <div class="pickup-location"><strong>{{ t(task.locationName) }}</strong><span>{{ task.branchCode }} / {{ task.locationCode }}</span></div>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
             </RouterLink>

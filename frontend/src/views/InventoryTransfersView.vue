@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import '../operations-ui'
 import { operationsApi } from '../operations-api'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { type CreateInventoryTransfer, type InventoryTransfer, type InventoryTransferOptions } from '../api'
 import { errorCopy, formatDateTime } from '../format'
 import { t } from '../i18n'
 import { submitRetryableCommand, type RetryableCommand } from '../retryable-command'
+import { consumeSignOutBypass, registerUnsavedGuard } from '../unsaved-guard'
 
 const options = ref<InventoryTransferOptions>({ locations: [], stock: [] })
 const transfers = ref<InventoryTransfer[]>([])
@@ -13,7 +15,13 @@ const sourceLocationId = ref('')
 const destinationLocationId = ref('')
 const quantities = ref<Record<string, string>>({})
 const loading = ref(true)
+const loaded = ref(false)
+const stockQuery = ref('')
 const busy = ref('')
+const confirmDialog = ref<HTMLDialogElement>()
+const pendingTransfer = ref<{ transfer?: InventoryTransfer; action: 'dispatch' | 'receive' | 'leave' | 'switch-source'; nextSourceId?: string }>()
+let resolveLeave: ((allow: boolean) => void) | undefined
+let unregisterGuard: (() => void) | undefined
 const error = ref('')
 const success = ref('')
 const createCommand = ref<RetryableCommand>()
@@ -24,6 +32,19 @@ let loadVersion = 0
 let disposed = false
 
 const sourceStock = computed(() => options.value.stock.filter(row => row.locationId === sourceLocationId.value))
+const hasEnteredQuantities = computed(() => Object.values(quantities.value).some(value => Number(value) > 0))
+const filteredSourceStock = computed(() => {
+  const needle = stockQuery.value.trim().toLocaleLowerCase()
+  return needle
+    ? sourceStock.value.filter(row => row.productName.toLocaleLowerCase().includes(needle) || row.sku.toLocaleLowerCase().includes(needle))
+    : sourceStock.value
+})
+function transferCode(transferId: string) {
+  return /^[0-9a-f]{8}-/i.test(transferId) ? `TR-${transferId.slice(0, 8).toUpperCase()}` : transferId
+}
+function transferUnits(transfer: InventoryTransfer) {
+  return transfer.items.reduce((sum, line) => sum + line.requestedQuantity, 0)
+}
 watch(sourceLocationId, source => {
   quantities.value = {}
   if (destinationLocationId.value === source) destinationLocationId.value = ''
@@ -69,7 +90,7 @@ async function load() {
       options.value = { locations: [], stock: [] }; transfers.value = []; error.value = errorCopy(reason)
     }
   }
-  finally { if (!disposed && version === loadVersion) loading.value = false }
+  finally { if (!disposed && version === loadVersion) { loading.value = false; loaded.value = true } }
 }
 
 function createPayload(): CreateInventoryTransfer {
@@ -95,6 +116,76 @@ async function create() {
   finally { busy.value = '' }
 }
 
+async function requestTransferAction(transfer: InventoryTransfer, action: 'dispatch' | 'receive') {
+  pendingTransfer.value = { transfer, action }
+  await nextTick()
+  confirmDialog.value?.showModal()
+}
+async function changeSourceLocation(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const nextSource = select.value
+  if (nextSource === sourceLocationId.value) return
+  if (hasEnteredQuantities.value) {
+    select.value = sourceLocationId.value
+    pendingTransfer.value = { action: 'switch-source', nextSourceId: nextSource }
+    await nextTick()
+    confirmDialog.value?.showModal()
+    return
+  }
+  sourceLocationId.value = nextSource
+  destinationLocationId.value = destinations.value[0]?.locationId ?? ''
+}
+
+function closeTransferDialog() {
+  const wasLeave = pendingTransfer.value?.action === 'leave'
+  confirmDialog.value?.close()
+  pendingTransfer.value = undefined
+  if (wasLeave && resolveLeave) {
+    resolveLeave(false)
+    resolveLeave = undefined
+  }
+}
+
+async function confirmTransferAction() {
+  const pending = pendingTransfer.value
+  pendingTransfer.value = undefined
+  confirmDialog.value?.close()
+  if (!pending) return
+  if (pending.action === 'leave') {
+    if (resolveLeave) { resolveLeave(true); resolveLeave = undefined }
+    return
+  }
+  if (pending.action === 'switch-source' && pending.nextSourceId) {
+    sourceLocationId.value = pending.nextSourceId
+    quantities.value = {}
+    destinationLocationId.value = destinations.value[0]?.locationId ?? ''
+    return
+  }
+  if (pending.action === 'dispatch' && pending.transfer) await dispatch(pending.transfer.transferId)
+  else if (pending.action === 'receive' && pending.transfer) await receive(pending.transfer.transferId)
+}
+
+async function confirmLeave() {
+  if (!hasEnteredQuantities.value) return true
+  return await new Promise<boolean>(async resolve => {
+    resolveLeave = resolve
+    pendingTransfer.value = { action: 'leave' }
+    await nextTick()
+    confirmDialog.value?.showModal()
+  })
+}
+
+onBeforeRouteLeave(async () => {
+  if (consumeSignOutBypass()) return true
+  return await confirmLeave()
+})
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!hasEnteredQuantities.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
 async function dispatch(transferId: string) {
   const dispatchCommand = commandState(dispatchCommands, transferId)
   busy.value = `dispatch:${transferId}`; error.value = ''; success.value = ''
@@ -115,8 +206,17 @@ async function receive(transferId: string) {
   finally { busy.value = '' }
 }
 
-onMounted(load)
-onUnmounted(() => { disposed = true; loadVersion++ })
+onMounted(() => {
+  unregisterGuard = registerUnsavedGuard(confirmLeave)
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('beforeunload', beforeUnload)
+  void load()
+})
+onUnmounted(() => {
+  disposed = true
+  loadVersion++
+  unregisterGuard?.()
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('beforeunload', beforeUnload)
+})
 </script>
 
 <template>
@@ -126,27 +226,40 @@ onUnmounted(() => { disposed = true; loadVersion++ })
     <p v-if="success" class="success-message" role="status">{{ success }}</p>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
 
-    <form v-if="!loading" class="catalog-create-form" @submit.prevent="create">
+    <form v-if="loaded" class="catalog-create-form" @submit.prevent="create">
       <h2>{{ t('Create transfer draft') }}</h2>
       <div class="catalog-form-grid">
-        <label>{{ t('Source location') }}<select v-model="sourceLocationId" @change="destinationLocationId = destinations[0]?.locationId ?? ''"><option v-for="location in options.locations" :key="location.locationId" :value="location.locationId">{{ location.branchCode }} · {{ location.locationCode }} — {{ location.locationName }}</option></select></label>
-        <label>{{ t('Destination location') }}<select v-model="destinationLocationId"><option v-for="location in destinations" :key="location.locationId" :value="location.locationId">{{ location.branchCode }} · {{ location.locationCode }} — {{ location.locationName }}</option></select></label>
+        <label>{{ t('Source location') }}<select :value="sourceLocationId" :disabled="loading || !!busy" @change="changeSourceLocation"><option v-for="location in options.locations" :key="location.locationId" :value="location.locationId">{{ location.branchCode }} · {{ location.locationCode }} — {{ location.locationName }}</option></select></label>
+        <label>{{ t('Destination location') }}<select v-model="destinationLocationId" :disabled="loading || !!busy"><option v-for="location in destinations" :key="location.locationId" :value="location.locationId">{{ location.branchCode }} · {{ location.locationCode }} — {{ location.locationName }}</option></select></label>
+        <label>{{ t('Filter SKU or product') }}<input v-model.trim="stockQuery" type="search" maxlength="80" autocomplete="off" :placeholder="t('Search SKU or product')"></label>
       </div>
-      <div class="catalog-table-wrap" tabindex="0" :aria-label="t('Transfer stock table')">
+      <div class="catalog-table-wrap" role="region" tabindex="0" :aria-label="t('Transfer stock table')">
         <table class="catalog-inventory-table"><thead><tr><th>{{ t('Product') }}</th><th>{{ t('SKU') }}</th><th class="number">{{ t('Available') }}</th><th>{{ t('Transfer quantity') }}</th></tr></thead><tbody>
-          <tr v-for="row in sourceStock" :key="row.variantId"><th scope="row">{{ row.productName }}</th><td>{{ row.sku }}</td><td class="number">{{ row.available }}</td><td><input v-model="quantities[row.variantId]" inputmode="numeric" type="number" min="0" step="1" :max="row.available" :aria-label="`${t('Transfer quantity')} ${row.sku}`"></td></tr>
-          <tr v-if="!sourceStock.length"><td colspan="4">{{ t('No stock rows are available at this source.') }}</td></tr>
+          <tr v-for="row in filteredSourceStock" :key="row.variantId"><th scope="row">{{ row.productName }}</th><td>{{ row.sku }}</td><td class="number">{{ row.available }}</td><td><input v-model="quantities[row.variantId]" inputmode="numeric" type="number" min="0" step="1" :max="row.available" :disabled="loading || !!busy" :aria-label="`${t('Transfer quantity')} ${row.sku}`"></td></tr>
+          <tr v-if="!filteredSourceStock.length"><td colspan="4">{{ t(sourceStock.length ? 'No stock rows match this filter.' : 'No stock rows are available at this source.') }}</td></tr>
         </tbody></table>
       </div>
-      <button type="submit" :disabled="!!busy || options.locations.length < 2">{{ t(busy === 'create' ? 'Creating…' : 'Create draft') }}</button>
+      <button type="submit" :disabled="loading || !!busy || options.locations.length < 2">{{ t(busy === 'create' ? 'Creating…' : 'Create draft') }}</button>
     </form>
 
     <section class="catalog-work-section" aria-labelledby="transfer-history-title"><div class="catalog-section-heading"><div><h2 id="transfer-history-title">{{ t('Transfer history') }}</h2><p>{{ t('Only the next valid lifecycle action is available.') }}</p></div><button class="text-button" type="button" :disabled="!!busy || loading" @click="load">{{ t('Refresh') }}</button></div>
       <div class="transfer-list-controls"><label>{{ t('Filter by status') }}<select :value="statusFilter" @change="filterStatus"><option value="ALL">{{ t('All') }} ({{ statusCounts.ALL }})</option><option value="DRAFT">{{ t('Draft') }} ({{ statusCounts.DRAFT }})</option><option value="DISPATCHED">{{ t('Dispatched / In transit') }} ({{ statusCounts.DISPATCHED }})</option><option value="RECEIVED">{{ t('Received at destination') }} ({{ statusCounts.RECEIVED }})</option></select></label></div>
-      <div class="catalog-table-wrap" tabindex="0" :aria-label="t('Transfer history table')"><table class="catalog-inventory-table"><thead><tr><th>{{ t('Route') }}</th><th>{{ t('Items') }}</th><th>{{ t('Requested quantity') }}</th><th>{{ t('Dispatched quantity') }}</th><th>{{ t('Received quantity') }}</th><th>{{ t('Status') }}</th><th>{{ t('Timeline') }}</th><th>{{ t('Action') }}</th></tr></thead><tbody>
-        <tr v-for="transfer in visibleTransfers" :key="transfer.transferId"><th scope="row">{{ transfer.sourceLocationCode }} → {{ transfer.destinationLocationCode }}<small>{{ transfer.transferId }}</small></th><td><span v-for="line in transfer.items" :key="line.variantId">{{ line.sku }}<br></span></td><td><span v-for="line in transfer.items" :key="line.variantId">{{ line.requestedQuantity }}<br></span></td><td><span v-for="line in transfer.items" :key="line.variantId">{{ line.dispatchedQuantity }}<br></span></td><td><span v-for="line in transfer.items" :key="line.variantId">{{ line.receivedQuantity }}<br></span></td><td>{{ t(statusCopy(transfer.status)) }}</td><td><small>{{ t('Created at') }}: {{ formatDateTime(transfer.createdAt) }}<template v-if="transfer.dispatchedAt"><br>{{ t('Dispatched at') }}: {{ formatDateTime(transfer.dispatchedAt) }}</template><template v-if="transfer.receivedAt"><br>{{ t('Received at') }}: {{ formatDateTime(transfer.receivedAt) }}</template></small></td><td><button v-if="transfer.status === 'DRAFT'" type="button" :disabled="!!busy" @click="dispatch(transfer.transferId)">{{ t(busy === `dispatch:${transfer.transferId}` ? 'Dispatching…' : 'Dispatch') }}</button><button v-else-if="transfer.status === 'DISPATCHED'" type="button" :disabled="!!busy" @click="receive(transfer.transferId)">{{ t(busy === `receive:${transfer.transferId}` ? 'Receiving…' : 'Receive') }}</button><span v-else>{{ t('Complete') }}</span></td></tr>
-        <tr v-if="!visibleTransfers.length"><td colspan="8">{{ t(transfers.length ? 'No transfers match this status.' : 'No transfers yet.') }}</td></tr>
+      <div class="catalog-table-wrap" role="region" tabindex="0" :aria-label="t('Transfer history table')"><table class="catalog-inventory-table"><thead><tr><th>{{ t('Route') }}</th><th>{{ t('Items and quantities') }}</th><th>{{ t('Status') }}</th><th>{{ t('Timeline') }}</th><th>{{ t('Action') }}</th></tr></thead><tbody>
+        <tr v-for="transfer in visibleTransfers" :key="transfer.transferId"><th scope="row">{{ transfer.sourceLocationCode }} → {{ transfer.destinationLocationCode }}<small :title="transfer.transferId">{{ transferCode(transfer.transferId) }}</small></th><td><ul class="transfer-line-list"><li v-for="line in transfer.items" :key="line.variantId"><strong>{{ line.sku }}</strong><span>{{ t('Requested') }}: {{ line.requestedQuantity }} · {{ t('Dispatched') }}: {{ line.dispatchedQuantity }} · {{ t('Received') }}: {{ line.receivedQuantity }}</span></li></ul></td><td>{{ t(statusCopy(transfer.status)) }}</td><td><small>{{ t('Created at') }}: {{ formatDateTime(transfer.createdAt) }}<template v-if="transfer.dispatchedAt"><br>{{ t('Dispatched at') }}: {{ formatDateTime(transfer.dispatchedAt) }}</template><template v-if="transfer.receivedAt"><br>{{ t('Received at') }}: {{ formatDateTime(transfer.receivedAt) }}</template></small></td><td><button v-if="transfer.status === 'DRAFT'" type="button" :disabled="!!busy" :aria-label="t('Dispatch transfer {code}', { code: transferCode(transfer.transferId) })" @click="requestTransferAction(transfer, 'dispatch')">{{ t(busy === `dispatch:${transfer.transferId}` ? 'Dispatching…' : 'Dispatch') }}</button><button v-else-if="transfer.status === 'DISPATCHED'" type="button" :disabled="!!busy" :aria-label="t('Receive transfer {code}', { code: transferCode(transfer.transferId) })" @click="requestTransferAction(transfer, 'receive')">{{ t(busy === `receive:${transfer.transferId}` ? 'Receiving…' : 'Receive') }}</button><span v-else>{{ t('Complete') }}</span></td></tr>
+        <tr v-if="!visibleTransfers.length"><td colspan="5">{{ t(transfers.length ? 'No transfers match this status.' : 'No transfers yet.') }}</td></tr>
       </tbody></table></div>
     </section>
+
+    <dialog v-if="pendingTransfer" ref="confirmDialog" class="terminal-dialog" aria-labelledby="transfer-dialog-title" aria-describedby="transfer-dialog-description" @cancel="closeTransferDialog">
+      <form method="dialog" @submit.prevent>
+        <h2 id="transfer-dialog-title">{{ t(pendingTransfer.action === 'dispatch' ? 'Confirm dispatch' : pendingTransfer.action === 'receive' ? 'Confirm receipt' : 'Discard transfer quantities?') }}</h2>
+        <p v-if="pendingTransfer.transfer" id="transfer-dialog-description">{{ pendingTransfer.transfer.sourceLocationCode }} → {{ pendingTransfer.transfer.destinationLocationCode }} · {{ transferCode(pendingTransfer.transfer.transferId) }} · {{ t('{variants} variants · {quantity} units', { variants: pendingTransfer.transfer.items.length, quantity: transferUnits(pendingTransfer.transfer) }) }}</p>
+        <p v-else id="transfer-dialog-description">{{ t(pendingTransfer.action === 'switch-source' ? 'Switching source location discards entered transfer quantities.' : 'You have unsaved transfer quantities. Leaving now discards them.') }}</p>
+        <div>
+          <button class="text-button" type="button" @click="closeTransferDialog">{{ t(pendingTransfer.transfer ? 'Cancel' : 'Keep editing') }}</button>
+          <button class="primary-button" type="button" :disabled="!!busy" @click="confirmTransferAction">{{ t(pendingTransfer.action === 'dispatch' ? 'Dispatch' : pendingTransfer.action === 'receive' ? 'Receive' : pendingTransfer.action === 'switch-source' ? 'Discard and switch' : 'Leave without saving') }}</button>
+        </div>
+      </form>
+    </dialog>
   </section>
 </template>

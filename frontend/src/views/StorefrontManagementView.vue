@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import '../operations-ui'
 import { operationsApi } from '../operations-api'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import {
   api, ApiError, type MerchandisingCandidate, type MerchandisingCandidatePage,
   type MerchandisingAssistantAvailability, type MerchandisingCandidateType, type MerchandisingCopyField,
@@ -9,9 +10,10 @@ import {
   type ProductSummary, type PublicOffer,
 } from '../api'
 import StorefrontSectionPreview from '../components/StorefrontSectionPreview.vue'
-import { formatVnd } from '../format'
+import { formatDateTime, formatVnd } from '../format'
 import { t } from '../i18n'
 import { productListingImage } from '../product-media'
+import { consumeSignOutBypass, registerUnsavedGuard } from '../unsaved-guard'
 import {
   CTA_KINDS, MEDIA_OPTIONS, SECTION_TYPES, addProduct, addSection, applyAssistantCopy, applyCandidateToDraft, canPublish,
   candidateQueryForIntent, draftFingerprint, fromRevision, moveProduct, moveSection, removeProduct, removeSection, toSectionInput,
@@ -40,7 +42,9 @@ const error = ref('')
 const success = ref('')
 const conflict = ref(false)
 const confirmDialog = ref<HTMLDialogElement>()
-const pendingAction = ref<'reload' | 'publish'>()
+const pendingAction = ref<'reload' | 'publish' | 'leave'>()
+let resolveLeave: ((allow: boolean) => void) | undefined
+const lastRemovedSection = ref<{ section: StorefrontSectionDraft; index: number } | null>(null)
 const assistantAvailability = ref<MerchandisingAssistantAvailability>({ enabled: false, available: false, status: 'DISABLED' })
 const assistantIntent = ref('')
 const assistantIntentLoading = ref(false)
@@ -83,7 +87,9 @@ const productCollections = computed(() => sections.value.filter(section => secti
 const canAdd = computed(() => sections.value.length < 8 && (newType.value !== 'HERO_BANNER' || !sections.value.some(section => section.type === 'HERO_BANNER')))
 const confirmation = computed(() => pendingAction.value === 'publish'
   ? { title: 'Confirm publication', description: 'Publish this HOME draft? It will replace the customer-visible homepage.', action: 'Publish' }
-  : { title: 'Discard local edits?', description: 'Reload the latest server draft? This will replace all unsaved local edits.', action: 'Reload latest and discard local edits' })
+  : pendingAction.value === 'leave'
+    ? { title: 'Discard local edits?', description: 'You have unsaved changes. Leaving now discards your local edits.', action: 'Leave without saving' }
+    : { title: 'Discard local edits?', description: 'Reload the latest server draft? This will replace all unsaved local edits.', action: 'Reload latest and discard local edits' })
 
 function problemCopy(reason: unknown) {
   if (!(reason instanceof ApiError)) return t('The service is temporarily unavailable. Please retry.')
@@ -99,7 +105,7 @@ function assistantProblemCopy(reason: unknown) {
 }
 
 async function load() {
-  operation.value = 'load'; error.value = ''; success.value = ''; conflict.value = false
+  operation.value = 'load'; error.value = ''; success.value = ''; conflict.value = false; lastRemovedSection.value = null
   try {
     const [state, catalog, offers, availability] = await Promise.all([
       operationsApi.storefrontManagement(), api.products(), loadAllPromotions(),
@@ -181,8 +187,27 @@ function selectSection(clientId: string) {
 
 function remove(clientId: string) {
   if (operation.value) return
+  const index = sections.value.findIndex(section => section.clientId === clientId)
+  if (index === -1) return
+  lastRemovedSection.value = { section: sections.value[index], index }
   sections.value = removeSection(sections.value, clientId)
   if (activeId.value === clientId) activeId.value = sections.value[0]?.clientId ?? null
+}
+
+function restoreRemovedSection() {
+  const removed = lastRemovedSection.value
+  if (!removed || operation.value || sections.value.length >= 8) return
+  const next = [...sections.value]
+  const targetIndex = Math.min(Math.max(0, removed.index), next.length)
+  next.splice(targetIndex, 0, removed.section)
+  sections.value = next
+  activeId.value = removed.section.clientId
+  lastRemovedSection.value = null
+}
+
+function restoreIgnoredCandidates() {
+  ignoredCandidateIds.value = new Set()
+  candidateFeedback.value = t('Ignored recommendations restored.')
 }
 
 function copySelection() {
@@ -290,7 +315,7 @@ function collectionContains(productId: string) {
 async function clonePublished() {
   const published = management.value?.published
   if (operation.value || management.value?.draft || !published) return
-  operation.value = 'clone'; error.value = ''; success.value = ''; conflict.value = false
+  operation.value = 'clone'; error.value = ''; success.value = ''; conflict.value = false; lastRemovedSection.value = null
   try {
     const draft = await operationsApi.cloneStorefrontPublished({ expectedPublishedRevisionId: published.revisionId })
     management.value = { draft, published }
@@ -312,7 +337,7 @@ async function save() {
   if (operation.value) return
   const validation = validateDraft(sections.value)
   if (validation) { error.value = t(validation.key, validation.position ? { position: validation.position } : {}); success.value = ''; return }
-  operation.value = 'save'; error.value = ''; success.value = ''; conflict.value = false
+  operation.value = 'save'; error.value = ''; success.value = ''; conflict.value = false; lastRemovedSection.value = null
   try {
     const draft = await operationsApi.saveStorefrontDraft({
       expectedDraftRevisionId: management.value?.draft?.revisionId ?? null,
@@ -351,11 +376,15 @@ async function confirmAction() {
   const action = pendingAction.value
   pendingAction.value = undefined
   confirmDialog.value?.close()
-  if (action === 'reload') { await load(); return }
+  if (action === 'leave') {
+    if (resolveLeave) { resolveLeave(true); resolveLeave = undefined }
+    return
+  }
+  if (action === 'reload') { lastRemovedSection.value = null; await load(); return }
   if (action !== 'publish') return
   const draft = management.value?.draft
   if (!draft) { error.value = t('Save a valid draft before publishing.'); return }
-  operation.value = 'publish'; error.value = ''; success.value = ''; conflict.value = false
+  operation.value = 'publish'; error.value = ''; success.value = ''; conflict.value = false; lastRemovedSection.value = null
   try {
     const published = await operationsApi.publishStorefrontDraft({
       expectedDraftRevisionId: draft!.revisionId,
@@ -377,9 +406,31 @@ async function confirmAction() {
 }
 
 function closeDialog() {
+  const wasLeave = pendingAction.value === 'leave'
   pendingAction.value = undefined
   confirmDialog.value?.close()
+  if (wasLeave && resolveLeave) {
+    resolveLeave(false)
+    resolveLeave = undefined
+  }
 }
+
+async function confirmLeave() {
+  if (!dirty.value) return true
+  return await new Promise<boolean>(async resolve => {
+    resolveLeave = resolve
+    pendingAction.value = 'leave'
+    await nextTick()
+    confirmDialog.value?.showModal()
+  })
+}
+
+onBeforeRouteLeave(async () => {
+  if (consumeSignOutBypass()) return true
+  return await confirmLeave()
+})
+
+let unregisterGuard: (() => void) | undefined
 
 function beforeUnload(event: BeforeUnloadEvent) {
   if (!dirty.value) return
@@ -387,8 +438,15 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = ''
 }
 
-onMounted(() => { window.addEventListener('beforeunload', beforeUnload); void load() })
-onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+onMounted(() => {
+  unregisterGuard = registerUnsavedGuard(confirmLeave)
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('beforeunload', beforeUnload)
+  void load()
+})
+onBeforeUnmount(() => {
+  unregisterGuard?.()
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('beforeunload', beforeUnload)
+})
 </script>
 
 <template>
@@ -403,12 +461,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       <dl>
         <div><dt>{{ t('Published revision') }}</dt><dd>{{ management?.published ? `#${management.published.revisionNumber}` : t('None') }}</dd></div>
         <div><dt>{{ t('Draft revision') }}</dt><dd>{{ management?.draft ? `#${management.draft.revisionNumber} · v${management.draft.entityVersion}` : t('None') }}</dd></div>
-        <div><dt>{{ t('Last publication') }}</dt><dd>{{ management?.published?.publishedAt ? new Date(management.published.publishedAt).toLocaleString() : t('Not published yet') }}</dd></div>
+        <div><dt>{{ t('Last publication') }}</dt><dd>{{ management?.published?.publishedAt ? formatDateTime(management.published.publishedAt) : t('Not published yet') }}</dd></div>
         <div><dt>{{ t('Editor state') }}</dt><dd :data-dirty="dirty">{{ t(dirty ? 'Unsaved changes' : 'Saved') }}</dd></div>
       </dl>
       <div class="storefront-commit-actions">
         <button v-if="!management?.draft && management?.published" class="secondary-button" type="button" :disabled="!!operation" @click="clonePublished">{{ t(operation === 'clone' ? 'Cloning…' : 'Create draft from live page') }}</button>
-        <button class="secondary-button" type="button" :disabled="!!operation" @click="save">{{ t(operation === 'save' ? 'Saving…' : 'Save Draft') }}</button>
+        <button class="secondary-button" type="button" :disabled="!!operation || (!dirty && !!management?.draft)" @click="save">{{ t(operation === 'save' ? 'Saving…' : 'Save Draft') }}</button>
         <button class="primary-button" type="button" :disabled="!!operation || !management?.draft || dirty" @click="publish">{{ t(operation === 'publish' ? 'Publishing…' : 'Publish') }}</button>
       </div>
     </section>
@@ -465,7 +523,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
         <button v-for="filter in candidateFilters" :key="filter.value" type="button" :aria-pressed="candidateFilter === filter.value" :disabled="candidateLoading" @click="setCandidateFilter(filter.value)">{{ t(filter.label) }}</button>
       </div>
 
-      <p class="storefront-candidate-feedback" aria-live="polite">{{ candidateFeedback }}</p>
+      <p class="storefront-candidate-feedback" aria-live="polite">{{ candidateFeedback }} <button v-if="ignoredCandidateIds.size" type="button" class="text-button" @click="restoreIgnoredCandidates">{{ t('Restore ignored ({count})', { count: ignoredCandidateIds.size }) }}</button></p>
       <p v-if="candidateError" class="form-error" role="alert">{{ candidateError }} <button type="button" @click="loadCandidates(candidatePage?.page ?? 0)">{{ t('Retry') }}</button></p>
       <div v-else-if="candidateLoading" class="queue-loading" role="status"><span class="loader-mark"></span>{{ t('Loading product evidence…') }}</div>
       <div v-else-if="!visibleCandidates.length" class="storefront-empty">
@@ -541,6 +599,11 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
           </label>
           <button type="button" :disabled="!!operation || !canAdd" @click="create">{{ t('Add section') }}</button>
           <small v-if="!canAdd">{{ t(sections.length >= 8 ? 'The 8-section limit is reached.' : 'HOME can contain only one hero banner.') }}</small>
+        </div>
+
+        <div v-if="lastRemovedSection" class="inline-undo-bar" role="status">
+          <span>{{ t('Removed section {type}.', { type: t(lastRemovedSection.section.type) }) }}</span>
+          <button class="text-button" type="button" :disabled="!!operation || sections.length >= 8" @click="restoreRemovedSection">{{ t('Undo') }}</button>
         </div>
 
         <div v-if="!sections.length" class="storefront-empty">

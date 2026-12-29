@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onServerPrefetch, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onServerPrefetch, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, type ProductDetail } from '../api'
 import { formatPromotionBadge, formatVnd, previewDiscountedAmount } from '../format'
@@ -114,6 +114,27 @@ async function show() {
   else opener.value?.focus()
 }
 function close() { open.value = false; nextTick(() => opener.value?.focus()) }
+function handleWindowKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && open.value) close()
+}
+watch(open, isOpen => {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+  if (isOpen) window.addEventListener('keydown', handleWindowKeydown)
+  else if (typeof window.removeEventListener === 'function') window.removeEventListener('keydown', handleWindowKeydown)
+})
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', handleWindowKeydown)
+})
+async function removeItem(id: string) {
+  toggleComparison(id)
+  await nextTick()
+  if (!comparisonIds.value.length) {
+    open.value = false
+    if (typeof document !== 'undefined') document.getElementById('main')?.focus()
+  } else if (open.value) {
+    heading.value?.focus()
+  }
+}
 function productName(id: string) { return entries.value.get(id)?.product?.name ?? id }
 function changeMobilePair(slot: number, event: Event) {
   mobilePair.value = selectMobilePair(comparisonIds.value, mobilePair.value, slot, (event.target as HTMLSelectElement).value)
@@ -142,12 +163,12 @@ function changeMobilePair(slot: number, event: Event) {
           <label>{{ t('Second product') }}<select :value="mobilePair[1]" :aria-label="t('Second product')" @change="changeMobilePair(1, $event)"><option v-for="id in comparisonIds" :key="id" :value="id">{{ productName(id) }}</option></select></label>
         </div>
         <div class="comparison-table-wrap comparison-desktop">
-          <table class="comparison-table"><thead><tr><th scope="col">{{ t('Feature') }}</th><th v-for="id in comparisonIds" :key="id" scope="col"><template v-if="entries.get(id)?.loading">{{ t('Loading…') }}</template><template v-else-if="entries.get(id)?.error"><span role="alert">{{ t('Could not load this product.') }}</span><button class="text-button" type="button" @click="load(id, true)">{{ t('Retry') }}</button></template><template v-else-if="entries.get(id)?.product"><RouterLink :to="`/products/${id}`">{{ entries.get(id)?.product?.name }}</RouterLink><RouterLink class="text-button" :to="`/products/${id}`">{{ t('View product') }}</RouterLink></template><button class="text-button" type="button" @click="toggleComparison(id)">{{ t('Remove from comparison') }}</button></th></tr></thead>
+          <table class="comparison-table"><thead><tr><th scope="col">{{ t('Feature') }}</th><th v-for="id in comparisonIds" :key="id" scope="col"><template v-if="entries.get(id)?.loading">{{ t('Loading…') }}</template><template v-else-if="entries.get(id)?.error"><span role="alert">{{ t('Could not load this product.') }}</span><button class="text-button" type="button" @click="load(id, true)">{{ t('Retry') }}</button></template><template v-else-if="entries.get(id)?.product"><RouterLink :to="`/products/${id}`">{{ entries.get(id)?.product?.name }}</RouterLink><RouterLink class="text-button" :to="`/products/${id}`">{{ t('View product') }}</RouterLink></template><button class="text-button" type="button" @click="removeItem(id)">{{ t('Remove from comparison') }}</button></th></tr></thead>
             <tbody><tr v-for="row in desktopRows" :key="row.key"><th scope="row">{{ row.label }}</th><td v-for="(value, index) in row.values" :key="comparisonIds[index]" :data-product-index="index"><template v-if="value"><img v-if="row.key === 'image' && value.image" :src="value.image" :alt="value.alt" width="160" height="120" loading="lazy" @error="handleProductImageError" /><template v-else>{{ value.display }}<template v-if="value.original"> <s class="price-original">{{ value.original }}</s></template><template v-if="value.badge"> <span class="product-promo-pill">{{ value.badge }}</span></template></template></template><span v-else-if="entries.get(comparisonIds[index])?.loading" role="status">{{ t('Loading…') }}</span><span v-else-if="entries.get(comparisonIds[index])?.error" aria-hidden="true">—</span><template v-else>{{ t('No information yet.') }}</template></td></tr></tbody>
           </table>
         </div>
         <div class="comparison-table-wrap comparison-mobile">
-          <table class="comparison-table"><thead><tr><th scope="col">{{ t('Feature') }}</th><th v-for="id in mobilePair" :key="id" scope="col"><template v-if="entries.get(id)?.loading">{{ t('Loading…') }}</template><template v-else-if="entries.get(id)?.error"><span role="alert">{{ t('Could not load this product.') }}</span><button class="text-button" type="button" @click="load(id, true)">{{ t('Retry') }}</button></template><template v-else><RouterLink :to="`/products/${id}`">{{ entries.get(id)?.product?.name }}</RouterLink><RouterLink class="text-button" :to="`/products/${id}`">{{ t('View product') }}</RouterLink></template><button class="text-button" type="button" @click="toggleComparison(id)">{{ t('Remove from comparison') }}</button></th></tr></thead><tbody><tr v-for="row in mobileRows" :key="row.key"><th scope="row">{{ row.label }}</th><td v-for="(value, index) in row.values" :key="mobilePair[index]"><template v-if="value"><img v-if="row.key === 'image' && value.image" :src="value.image" :alt="value.alt" width="160" height="120" loading="lazy" @error="handleProductImageError" /><template v-else>{{ value.display }}<template v-if="value.original"> <s class="price-original">{{ value.original }}</s></template><template v-if="value.badge"> <span class="product-promo-pill">{{ value.badge }}</span></template></template></template><span v-else-if="entries.get(mobilePair[index])?.loading" role="status">{{ t('Loading…') }}</span><span v-else-if="entries.get(mobilePair[index])?.error" aria-hidden="true">—</span><template v-else>{{ t('No information yet.') }}</template></td></tr></tbody></table>
+          <table class="comparison-table"><thead><tr><th scope="col">{{ t('Feature') }}</th><th v-for="id in mobilePair" :key="id" scope="col"><template v-if="entries.get(id)?.loading">{{ t('Loading…') }}</template><template v-else-if="entries.get(id)?.error"><span role="alert">{{ t('Could not load this product.') }}</span><button class="text-button" type="button" @click="load(id, true)">{{ t('Retry') }}</button></template><template v-else><RouterLink :to="`/products/${id}`">{{ entries.get(id)?.product?.name }}</RouterLink><RouterLink class="text-button" :to="`/products/${id}`">{{ t('View product') }}</RouterLink></template><button class="text-button" type="button" @click="removeItem(id)">{{ t('Remove from comparison') }}</button></th></tr></thead><tbody><tr v-for="row in mobileRows" :key="row.key"><th scope="row">{{ row.label }}</th><td v-for="(value, index) in row.values" :key="mobilePair[index]"><template v-if="value"><img v-if="row.key === 'image' && value.image" :src="value.image" :alt="value.alt" width="160" height="120" loading="lazy" @error="handleProductImageError" /><template v-else>{{ value.display }}<template v-if="value.original"> <s class="price-original">{{ value.original }}</s></template><template v-if="value.badge"> <span class="product-promo-pill">{{ value.badge }}</span></template></template></template><span v-else-if="entries.get(mobilePair[index])?.loading" role="status">{{ t('Loading…') }}</span><span v-else-if="entries.get(mobilePair[index])?.error" aria-hidden="true">—</span><template v-else>{{ t('No information yet.') }}</template></td></tr></tbody></table>
         </div>
       </template>
     </section>

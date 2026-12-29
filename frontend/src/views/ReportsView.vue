@@ -50,6 +50,35 @@ const exceptions = computed(() => exceptionLedger.value?.entries.filter(entry =>
 const financialEntries = computed(() => reconciliation.value?.entries.filter(entry => !entry.exception) ?? [])
 const hasReports = computed(() => Boolean(net.value && products.value && inventory.value && reconciliation.value && exceptionLedger.value))
 const lowStock = computed(() => inventory.value?.lowStockCount ?? inventory.value?.rows.filter(row => row.available <= 2).length ?? 0)
+const inclusiveEndDate = computed(() => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(filters.toDate)) return ''
+  const date = new Date(`${filters.toDate}T00:00:00Z`)
+  if (Number.isNaN(date.getTime())) return ''
+  date.setUTCDate(date.getUTCDate() - 1)
+  return date.toISOString().slice(0, 10)
+})
+const orderCode = (id: string) => /^[0-9a-f]{8}-/i.test(id) ? `SC-${id.slice(0, 8).toUpperCase()}` : id
+function csvCell(value: unknown) {
+  const text = String(value ?? '')
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+function exportCsv() {
+  if (!hasReports.value || !net.value || !products.value || !reconciliation.value) return
+  const lines: string[] = [
+    ['Section', 'SKU / Order', 'Size / Status', 'Gross / Amount', 'Discount / Category', 'Reversals', 'Net / Impact', 'Occurred'].map(csvCell).join(','),
+    ...products.value.rows.map(row => ['PRODUCT_SALES', row.sku, row.size, row.grossSales, `${row.itemDiscount}/${row.orderDiscount}/${row.voucherDiscount}`, row.successfulVoids, row.netSales, ''].map(csvCell).join(',')),
+    ...financialEntries.value.map(entry => ['RECONCILIATION', entry.orderId, entry.status, entry.amount, entry.category, '', entry.netEffect, entry.occurredAt].map(csvCell).join(',')),
+  ]
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `shoe-commerce-report-${location.value?.locationCode ?? 'location'}-${filters.fromDate}-${filters.toDate}.csv`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
 const breakdown = computed(() => net.value ? [
   ['Merchandise before discounts', net.value.merchandiseGross],
   ['Item discounts', net.value.itemDiscount], ['Order discounts', net.value.orderDiscount],
@@ -245,6 +274,7 @@ async function reconcileEntry(entry: ReconciliationEntry) {
         <div class="report-field">
           <label for="report-to">{{ t('End date') }} <span>{{ t('(not included)') }}</span></label>
           <input id="report-to" v-model="filters.toDate" type="date" required>
+          <small v-if="inclusiveEndDate" class="field-help">{{ t('Includes sales through {date}', { date: inclusiveEndDate }) }}</small>
         </div>
         <div class="report-field">
           <label for="report-sku">{{ t('Inventory SKU') }} <span>{{ t('(optional)') }}</span></label>
@@ -266,12 +296,13 @@ async function reconcileEntry(entry: ReconciliationEntry) {
           <p><strong>{{ t(location?.branchName ?? '') }}</strong> / {{ t(location?.locationName ?? '') }}</p>
           <p><span>{{ t('Business time') }}</span> {{ net?.context.businessTimezone }} · [{{ formatDateTime(net!.context.from!) }}, {{ formatDateTime(net!.context.to!) }})</p>
           <p><span>{{ t('As of') }}</span> {{ formatDateTime(net!.context.asOf) }}</p>
+          <button class="text-button" type="button" @click="exportCsv">{{ t('Export CSV') }}</button>
         </aside>
 
         <dl class="report-overview" :aria-label="t('Reporting summary')">
           <div><dt>{{ t('Net sales') }}</dt><dd>{{ formatVnd(net!.netSales) }}</dd></div>
           <div><dt>{{ t('Online / POS') }}</dt><dd><span class="money">{{ formatVnd(net!.onlineGross) }}</span> / <span class="money">{{ formatVnd(net!.posGross) }}</span></dd></div>
-          <div><dt>{{ t('Products sold') }}</dt><dd>{{ products!.rows.length }} SKU</dd></div>
+          <div><dt>{{ t('SKUs with sales') }}</dt><dd>{{ products!.rows.length }} SKU</dd></div>
           <div><dt>{{ t('Low / zero stock') }}</dt><dd>{{ lowStock }}</dd></div>
           <div :data-alert="net!.exceptionCount > 0"><dt>{{ t('Reconciliation') }}</dt><dd>{{ net!.exceptionCount }}</dd></div>
         </dl>
@@ -399,12 +430,12 @@ async function reconcileEntry(entry: ReconciliationEntry) {
               <li v-for="entry in exceptions" :key="entry.referenceId">
                 <div><strong>{{ statusLabel(entry.status) }}</strong><span>{{ statusLabel(entry.category) }}</span></div>
                 <p>{{ formatVnd(entry.amount) }} · {{ t('Excluded from net') }}</p>
-                <code>{{ entry.orderId }}</code>
+                <code :title="entry.orderId">{{ orderCode(entry.orderId) }}</code>
                 <details class="exception-details">
                   <summary>{{ t('Details and next action') }}</summary>
                   <dl>
                     <div><dt>{{ t('Transaction reference') }}</dt><dd>{{ entry.referenceId }}</dd></div>
-                    <div><dt>{{ t('Order reference') }}</dt><dd>{{ entry.orderId }}</dd></div>
+                    <div><dt>{{ t('Order reference') }}</dt><dd :title="entry.orderId">{{ orderCode(entry.orderId) }}</dd></div>
                     <div><dt>{{ t('Occurred') }}</dt><dd><time :datetime="entry.occurredAt">{{ formatDateTime(entry.occurredAt) }}</time> · Asia/Ho_Chi_Minh</dd></div>
                     <div><dt>{{ t('Revenue impact') }}</dt><dd class="money">{{ formatVnd(entry.netEffect) }}</dd></div>
                   </dl>
@@ -432,7 +463,7 @@ async function reconcileEntry(entry: ReconciliationEntry) {
           <div v-if="financialEntries.length" class="report-table-wrap" tabindex="0" :aria-label="t('Financial reconciliation table')">
             <table class="responsive-report-table">
               <thead><tr><th>{{ t('Payment source') }}</th><th>{{ t('Status') }}</th><th>{{ t('Order') }}</th><th>{{ t('Occurred') }}</th><th class="number">{{ t('Amount') }}</th><th class="number">{{ t('Revenue impact') }}</th></tr></thead>
-              <tbody><tr v-for="entry in financialEntries" :key="entry.referenceId"><th scope="row" :data-label="t('Source')">{{ statusLabel(entry.category) }}</th><td :data-label="t('Status')">{{ statusLabel(entry.status) }}</td><td :data-label="t('Order')"><code>{{ entry.orderId }}</code></td><td :data-label="t('Occurred')">{{ formatDateTime(entry.occurredAt) }}</td><td class="number" :data-label="t('Amount')">{{ formatVnd(entry.amount) }}</td><td class="number report-total" :data-label="t('Net effect')">{{ formatVnd(entry.netEffect) }}</td></tr></tbody>
+              <tbody><tr v-for="entry in financialEntries" :key="entry.referenceId"><th scope="row" :data-label="t('Source')">{{ statusLabel(entry.category) }}</th><td :data-label="t('Status')">{{ statusLabel(entry.status) }}</td><td :data-label="t('Order')"><code :title="entry.orderId">{{ orderCode(entry.orderId) }}</code></td><td :data-label="t('Occurred')">{{ formatDateTime(entry.occurredAt) }}</td><td class="number" :data-label="t('Amount')">{{ formatVnd(entry.amount) }}</td><td class="number report-total" :data-label="t('Net effect')">{{ formatVnd(entry.netEffect) }}</td></tr></tbody>
             </table>
           </div>
           <p v-else class="inline-empty">{{ t(reconciliation!.pagination && (reconciliation!.pagination.page > 0 || reconciliation!.pagination.hasNext) ? 'No successful financial entries on this page.' : 'No successful payment, cash tender, or void facts fall inside this interval.') }}</p>

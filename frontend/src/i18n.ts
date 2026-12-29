@@ -769,6 +769,10 @@ const vietnamese: Record<string, string> = {
   'Filter ward by name…': 'Tìm nhanh phường/xã…',
   'Show': 'Hiện',
   'Hide': 'Ẩn',
+  'Show password': 'Hiện mật khẩu',
+  'Hide password': 'Ẩn mật khẩu',
+  'Page {page}': 'Trang {page}',
+  'This account does not have customer order notifications.': 'Tài khoản này không có thông báo đơn hàng của khách.',
   'Merchandise subtotal (before offers)': 'Tạm tính tiền hàng (chưa tính ưu đãi)',
   'Use code in cart': 'Nhập mã trong giỏ hàng',
   'Support: {phone} · {email} ({hours})': 'Hỗ trợ: {phone} · {email} ({hours})',
@@ -785,6 +789,8 @@ const vietnamese: Record<string, string> = {
   'Metro Motion': 'Bộ sưu tập Metro Motion',
   'Daily Essentials': 'Bộ sưu tập Daily Essentials',
   'After Hours': 'Bộ sưu tập After Hours',
+  'Show confirm password': 'Hiện xác nhận mật khẩu',
+  'Hide confirm password': 'Ẩn xác nhận mật khẩu',
 }
 
 function detect(): Locale {

@@ -13,6 +13,7 @@ const page = ref(0)
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
+const dialogError = ref('')
 const notice = ref('')
 const kind = ref<ReturnKind>('REFUND_RETURN')
 const reason = ref('')
@@ -85,11 +86,25 @@ function actions(row: ReturnView): ReturnAction[] {
 
 function ask(row: ReturnView, action: ReturnAction) {
   chosen.value = { row, action }
-  error.value = ''
+  dialogError.value = ''
   rejection.value = ''
   inspection.value = row.items.map(item => ({ returnItemId: item.returnItemId, restock: 0, damagedCustomer: 0, damagedMerchant: 0 }))
   dialog.value?.showModal()
 }
+
+function closeDialog() {
+  dialog.value?.close()
+  chosen.value = undefined
+  dialogError.value = ''
+}
+
+const returnActionSummary = computed(() => {
+  if (!chosen.value) return ''
+  const row = chosen.value.row
+  const code = /^[0-9a-f]{8}-/i.test(row.returnId) ? `RT-${row.returnId.slice(0, 8).toUpperCase()}` : row.returnId
+  const items = row.items.map(item => `${itemLabel(item)} × ${item.quantity}`).join(', ')
+  return items ? `${code} · ${items}` : code
+})
 
 const isInspection = computed(() => chosen.value?.action === 'inspect' || chosen.value?.action === 'inspect-exchange')
 function inspectionLabel(index: number) {
@@ -109,7 +124,7 @@ async function act() {
   const payload = isInspection.value ? { items: inspection.value.map(line => ({ ...line })) }
     : action === 'reject' ? { reason: rejection.value.trim() } : undefined
   await submit(action, row.returnId, payload, key => returnApi.action(props.orderId, !!props.staff, row.returnId, action, key, payload),
-    result => ['refund', 'retry-refund'].includes(action) && result.status === 'PROCESSING', () => dialog.value?.close())
+    result => ['refund', 'retry-refund'].includes(action) && result.status === 'PROCESSING', () => closeDialog(), true)
 }
 
 const lines = computed<CreateReturn['items']>(() => {
@@ -140,13 +155,14 @@ async function create() {
 }
 
 async function submit<T>(action: string, returnId: string | undefined, payload: unknown,
-  work: (key: string) => Promise<T>, isPending?: (result: T) => boolean, after?: () => void) {
+  work: (key: string) => Promise<T>, isPending?: (result: T) => boolean, after?: () => void, inDialog = false) {
   if (!session.account) return
   const id = props.orderId
   const accountGeneration = session.generation
   busy.value = true
   notice.value = ''
-  error.value = ''
+  if (inDialog) dialogError.value = ''
+  else error.value = ''
   try {
     await submitReturnCommand(session.account.accountId, id, action, returnId, payload, work, isPending,
       () => accountGeneration === session.generation && id === props.orderId)
@@ -155,7 +171,10 @@ async function submit<T>(action: string, returnId: string | undefined, payload: 
     notice.value = t('Return request updated.')
     await load()
   } catch (cause) {
-    if (id === props.orderId) error.value = errorCopy(cause)
+    if (id === props.orderId) {
+      if (inDialog) dialogError.value = errorCopy(cause)
+      else error.value = errorCopy(cause)
+    }
   } finally {
     updatePending()
     busy.value = false
@@ -227,13 +246,14 @@ onBeforeUnmount(() => { generation++ })
     </ul>
     <div v-if="page > 0 || snapshot?.hasMore" class="return-actions">
       <button type="button" class="text-button" :disabled="page === 0 || loading" @click="load(page - 1)">{{ t('Previous') }}</button>
+      <span>{{ t('Page {page}', { page: page + 1 }) }}</span>
       <button type="button" class="text-button" :disabled="!snapshot?.hasMore || loading" @click="load(page + 1)">{{ t('Next') }}</button>
     </div>
 
-    <dialog ref="dialog" class="terminal-dialog" aria-labelledby="return-action-title">
+    <dialog ref="dialog" class="terminal-dialog" aria-labelledby="return-action-title" aria-describedby="return-action-description" @cancel="closeDialog">
       <form v-if="chosen" class="return-form" @submit.prevent="act">
         <h3 id="return-action-title">{{ t(actionLabels[chosen.action]) }}</h3>
-        <p v-if="chosen.action === 'refund' || chosen.action === 'retry-refund'">{{ formatVnd(chosen.row.approvedRefundAmount ?? '0') }}</p>
+        <p id="return-action-description">{{ returnActionSummary }}<template v-if="chosen.action === 'refund' || chosen.action === 'retry-refund'"> · <strong>{{ formatVnd(chosen.row.approvedRefundAmount ?? '0') }}</strong></template></p>
         <label v-if="chosen.action === 'reject'">{{ t('Rejection reason') }}<textarea v-model="rejection" maxlength="500" required /></label>
         <fieldset v-for="(line, index) in isInspection ? inspection : []" :key="line.returnItemId" :disabled="busy">
           <legend>{{ inspectionLabel(index) }}</legend>
@@ -242,9 +262,9 @@ onBeforeUnmount(() => { generation++ })
           <label>{{ t('Merchant damage') }}<input v-model.number="line.damagedMerchant" type="number" min="0" required></label>
         </fieldset>
         <p v-if="isInspection && !validInspection">{{ t('Account for every returned item. An exchange cannot mix customer damage with accepted items.') }}</p>
-        <p v-if="error" class="form-error" role="alert">{{ messageLabel(error) }}</p>
+        <p v-if="dialogError" class="form-error" role="alert">{{ messageLabel(dialogError) }}</p>
         <div class="return-actions">
-          <button type="button" class="text-button" :disabled="busy" @click="dialog?.close()">{{ t('Back to requests') }}</button>
+          <button type="button" class="text-button" :disabled="busy" @click="closeDialog">{{ t('Back to requests') }}</button>
           <button class="primary-button" :disabled="busy || (isInspection && !validInspection)">{{ t('Confirm') }}</button>
         </div>
       </form>

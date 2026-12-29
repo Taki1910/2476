@@ -28,7 +28,7 @@ onMounted(() => load())
 </script>
 
 <template>
-  <section class="recovery-queue" aria-labelledby="returns-work-title">
+  <section class="recovery-queue" aria-labelledby="returns-work-title" :aria-busy="loading">
     <h2 id="returns-work-title">{{ t('Returns needing attention') }}</h2>
     <p v-if="loading" role="status">{{ t('Loading return requests…') }}</p>
     <p v-else-if="error" class="form-error" role="alert">{{ messageLabel(error) }}</p>
@@ -49,6 +49,7 @@ onMounted(() => load())
     <div class="queue-filters">
       <button type="button" :disabled="loading" @click="load()">{{ t(error ? 'Try again' : 'Refresh') }}</button>
       <button v-if="page > 0" type="button" :disabled="loading" @click="load(page - 1)">{{ t('Previous') }}</button>
+      <span v-if="page > 0 || queue?.hasMore">{{ t('Page {page}', { page: page + 1 }) }}</span>
       <button v-if="queue?.hasMore" type="button" :disabled="loading" @click="load(page + 1)">{{ t('Next') }}</button>
     </div>
   </section>

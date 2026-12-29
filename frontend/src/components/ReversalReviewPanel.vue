@@ -13,6 +13,7 @@ const signed = ref('')
 const selection = ref<Record<string, string>>({})
 const busy = ref(false)
 const error = ref('')
+const dialogError = ref('')
 const notice = ref('')
 const recovery = ref<ReversalAttempt>()
 const dialog = ref<HTMLDialogElement>()
@@ -26,13 +27,17 @@ const selected = computed(() => Object.fromEntries(Object.entries(selection.valu
   .filter(([, hash]) => hash).sort(([left], [right]) => left.localeCompare(right))))
 const proofs = (attemptId: string) => (review.value?.evidence ?? []).filter(evidence => evidence.attemptId === attemptId)
 
-async function run(action: () => Promise<void>) {
+async function run(action: () => Promise<void>, inDialog = false) {
   if (busy.value) return
   busy.value = true
-  error.value = ''
+  if (inDialog) dialogError.value = ''
+  else error.value = ''
   notice.value = ''
   try { await action() }
-  catch (cause) { error.value = errorCopy(cause) }
+  catch (cause) {
+    if (inDialog) dialogError.value = errorCopy(cause)
+    else error.value = errorCopy(cause)
+  }
   finally { busy.value = false }
 }
 
@@ -56,18 +61,25 @@ function resolve() {
     await submitReturnCommand(session.account.accountId, props.orderId, 'resolve', undefined, evidence,
       key => returnApi.resolve(props.orderId, key, evidence), undefined, () => generation === session.generation)
     selection.value = {}
-    dialog.value?.close()
+    closeDialog()
     notice.value = t('Reconciliation saved.')
     emit('changed')
     await refresh()
-  })
+  }, true)
 }
 
 function confirm(action: 'resolve' | 'cancel', attempt?: ReversalAttempt) {
   confirmation.value = action
   recovery.value = attempt
-  error.value = ''
+  dialogError.value = ''
   dialog.value?.showModal()
+}
+
+function closeDialog() {
+  dialog.value?.close()
+  confirmation.value = undefined
+  recovery.value = undefined
+  dialogError.value = ''
 }
 
 function cancelUndispatched() {
@@ -78,12 +90,11 @@ function cancelUndispatched() {
     const generation = session.generation
     await submitReturnCommand(session.account.accountId, props.orderId, 'cancel-undispatched', undefined, attempt.attemptId,
       key => returnApi.cancelUndispatched(props.orderId, key, attempt), undefined, () => generation === session.generation)
-    recovery.value = undefined
-    dialog.value?.close()
+    closeDialog()
     notice.value = t('Undispatched attempt cancelled.')
     emit('changed')
     await refresh()
-  })
+  }, true)
 }
 </script>
 
@@ -120,14 +131,14 @@ function cancelUndispatched() {
         <button v-if="review.openConflicts.length" class="primary-button" :disabled="busy || !Object.keys(selected).length">{{ t('Resolve with selected evidence') }}</button>
       </form>
     </template>
-    <dialog ref="dialog" class="terminal-dialog" aria-labelledby="reversal-confirm-title">
+    <dialog ref="dialog" class="terminal-dialog" aria-labelledby="reversal-confirm-title" aria-describedby="reversal-confirm-description" @cancel="closeDialog">
       <form @submit.prevent="confirmation === 'resolve' ? resolve() : cancelUndispatched()">
         <h3 id="reversal-confirm-title">{{ t(confirmation === 'resolve' ? 'Confirm refund reconciliation' : 'Cancel undispatched attempt') }}</h3>
-        <p v-if="confirmation === 'resolve'">{{ t('Apply the selected evidence to the affected refund attempts?') }}</p>
-        <p v-else-if="recovery">{{ t('Release capacity for this undispatched attempt?') }} · {{ formatVnd(recovery.amount) }}</p>
-        <p v-if="error" class="form-error" role="alert">{{ messageLabel(error) }}</p>
+        <p v-if="confirmation === 'resolve'" id="reversal-confirm-description">{{ t('Apply the selected evidence to the affected refund attempts?') }}</p>
+        <p v-else-if="recovery" id="reversal-confirm-description">{{ t('Release capacity for this undispatched attempt?') }} · {{ formatVnd(recovery.amount) }}</p>
+        <p v-if="dialogError" class="form-error" role="alert">{{ messageLabel(dialogError) }}</p>
         <div class="review-actions">
-          <button type="button" class="text-button" :disabled="busy" @click="dialog?.close()">{{ t('Return to reconciliation') }}</button>
+          <button type="button" class="text-button" :disabled="busy" @click="closeDialog">{{ t('Return to reconciliation') }}</button>
           <button class="primary-button" :disabled="busy">{{ t('Confirm') }}</button>
         </div>
       </form>

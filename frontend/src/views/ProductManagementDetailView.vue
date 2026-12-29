@@ -35,7 +35,18 @@ const identity = reactive({ name: '', category: '', collection: '', heroImage: '
 const variantDraft = reactive({ sku: '', size: '', color: '', barcode: '' })
 const pendingRetire = ref<ManagerVariantDetail>()
 const retireDialog = ref<HTMLDialogElement>()
+const pendingPrice = ref<{ variant: ManagerVariantDetail; amount: number }>()
+const priceDialog = ref<HTMLDialogElement>()
+const pendingPublish = ref<ManagerVariantDetail>()
+const publishDialog = ref<HTMLDialogElement>()
+const feedbackEl = ref<HTMLElement>()
 const evidenceFields = Object.keys(evidenceOptions) as (keyof typeof evidenceOptions)[]
+
+async function announceFeedback() {
+  await nextTick()
+  feedbackEl.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  feedbackEl.value?.focus({ preventScroll: true })
+}
 
 const colorGroups = computed(() => {
   const grouped = new Map<string, ManagerVariantDetail[]>()
@@ -68,7 +79,7 @@ function setProduct(next: ManagerProductDetail) {
 }
 
 async function saveIdentity() {
-  if (!product.value || !identity.name.trim()) { error.value = t('Enter a product name.'); return }
+  if (!product.value || !identity.name.trim()) { error.value = t('Enter a product name.'); await announceFeedback(); return }
   busy.value = 'identity'; error.value = ''; success.value = ''
   try {
     const saved = await operationsApi.updateManagerProduct(product.value.id, {
@@ -79,10 +90,12 @@ async function saveIdentity() {
     product.value = { ...product.value, ...saved }
     editingIdentity.value = false
     success.value = t('Product identity saved.')
+    await announceFeedback()
   } catch (reason) {
     if (reason instanceof ApiError && reason.code === 'CATALOG_PRODUCT_CHANGED') {
       await load(); error.value = t('This product changed. The latest identity is shown; review it before saving again.')
     } else error.value = errorCopy(reason)
+    await announceFeedback()
   } finally { busy.value = '' }
 }
 
@@ -135,23 +148,41 @@ async function saveEvidence() {
     product.value = { ...product.value, evidence: saved.evidence, entityVersion: saved.entityVersion }
     evidence.value = { ...emptyEvidence(), ...saved.evidence }
     success.value = t('Product evidence saved.')
+    await announceFeedback()
   } catch (reason) {
     if (reason instanceof ApiError && reason.status === 409) {
       await load(); error.value = t('This product changed. The latest evidence is shown; review it before saving again.')
     } else error.value = errorCopy(reason)
+    await announceFeedback()
   } finally { busy.value = '' }
 }
 
 async function savePrice(variant: ManagerVariantDetail) {
   const amount = Number(priceDraft.value[variant.id])
-  if (!Number.isSafeInteger(amount) || amount <= 0) { error.value = t('Enter a positive whole VND amount.'); return }
-  busy.value = `price:${variant.id}`; error.value = ''; success.value = ''
-  try { await operationsApi.setVariantPrice(variant.id, amount); await load(); success.value = t('Current price updated.') }
+  if (!Number.isSafeInteger(amount) || amount <= 0) { error.value = t('Enter a positive whole VND amount.'); await announceFeedback(); return }
+  pendingPrice.value = { variant, amount }
+  await nextTick(); priceDialog.value?.showModal()
+}
+function closePriceDialog() { priceDialog.value?.close(); pendingPrice.value = undefined }
+async function confirmPrice() {
+  const pending = pendingPrice.value
+  if (!pending) return
+  closePriceDialog()
+  busy.value = `price:${pending.variant.id}`; error.value = ''; success.value = ''
+  try { await operationsApi.setVariantPrice(pending.variant.id, pending.amount); await load(); success.value = t('Current price updated.') }
   catch (reason) { error.value = errorCopy(reason) }
-  finally { busy.value = '' }
+  finally { busy.value = ''; await announceFeedback() }
 }
 
 async function publish(variant: ManagerVariantDetail) {
+  pendingPublish.value = variant
+  await nextTick(); publishDialog.value?.showModal()
+}
+function closePublishDialog() { publishDialog.value?.close(); pendingPublish.value = undefined }
+async function confirmPublish() {
+  const variant = pendingPublish.value
+  if (!variant) return
+  closePublishDialog()
   busy.value = `publish:${variant.id}`; error.value = ''; success.value = ''
   try { await operationsApi.publishVariant(variant.id, variant.entityVersion); await load(); success.value = t('Variant published.') }
   catch (reason) {
@@ -159,7 +190,7 @@ async function publish(variant: ManagerVariantDetail) {
     else if (reason instanceof ApiError && reason.code === 'CATALOG_ON_HAND_STOCK_REQUIRED') error.value = t('Positive on-hand stock is required before publishing.')
     else if (reason instanceof ApiError && reason.code === 'CATALOG_VARIANT_CHANGED') { await load(); error.value = t('This variant changed. Review the latest state and try again.') }
     else error.value = errorCopy(reason)
-  } finally { busy.value = '' }
+  } finally { busy.value = ''; await announceFeedback() }
 }
 
 async function requestRetire(variant: ManagerVariantDetail) {
@@ -176,7 +207,7 @@ async function confirmRetire() {
     closeRetire()
     if (reason instanceof ApiError && reason.code === 'CATALOG_VARIANT_CHANGED') { await load(); error.value = t('This variant changed. Review the latest state and try again.') }
     else error.value = errorCopy(reason)
-  } finally { busy.value = '' }
+  } finally { busy.value = ''; await announceFeedback() }
 }
 async function restore(variant: ManagerVariantDetail) {
   busy.value = `restore:${variant.id}`; error.value = ''; success.value = ''
@@ -185,7 +216,7 @@ async function restore(variant: ManagerVariantDetail) {
     if (reason instanceof ApiError && reason.code === 'CATALOG_OPTION_ALREADY_EXISTS') error.value = t('Restore is blocked because an active variant now uses this color and EU size.')
     else if (reason instanceof ApiError && reason.code === 'CATALOG_VARIANT_CHANGED') { await load(); error.value = t('This variant changed. Review the latest state and try again.') }
     else error.value = errorCopy(reason)
-  } finally { busy.value = '' }
+  } finally { busy.value = ''; await announceFeedback() }
 }
 
 function startAdjustment(row: ManagerInventoryBalance) {
@@ -220,14 +251,14 @@ async function receive() {
       key => operationsApi.receiveManagerInventory(row.variantId, row.locationId, quantity, note, key))
     receivingBalance.value = ''; await load(); success.value = t('Stock received. On hand is now {count}.').replace('{count}', String(result.afterOnHand))
   } catch (reason) { error.value = errorCopy(reason) }
-  finally { busy.value = '' }
+  finally { busy.value = ''; await announceFeedback() }
 }
 
 async function adjust() {
   const row = adjustmentRow.value
   const target = Number(targetOnHand.value)
   if (!row || !Number.isSafeInteger(target) || target < row.reserved || !adjustmentReason.value.trim()) {
-    error.value = t('Enter a whole on-hand target that is not below reserved stock, and give a reason.'); return
+    error.value = t('Enter a whole on-hand target that is not below reserved stock, and give a reason.'); await announceFeedback(); return
   }
   const reason = adjustmentReason.value.trim()
   const fingerprint = JSON.stringify([row.variantId, row.locationId, target, reason, row.balanceVersion])
@@ -240,7 +271,7 @@ async function adjust() {
     if (reason instanceof ApiError && reason.code === 'INVENTORY_BALANCE_CHANGED') {
       editingBalance.value = ''; adjustmentCommand.value = undefined; await load(); error.value = t('Inventory changed before this adjustment. The latest balance is shown; review and try again.')
     } else error.value = errorCopy(reason)
-  } finally { busy.value = '' }
+  } finally { busy.value = ''; await announceFeedback() }
 }
 
 onMounted(load)
@@ -264,8 +295,10 @@ onMounted(load)
         <div><dt>{{ t('Evidence version') }}</dt><dd>v{{ product.entityVersion }}</dd></div>
       </dl>
       <p v-if="product.hasDuplicateOptions" class="catalog-warning" role="status"><strong>{{ t('Duplicate option warning') }}</strong> {{ t('Resolve active duplicate color and EU size evidence before continuing lifecycle work.') }}</p>
-      <p v-if="success" class="success-message" role="status">{{ success }}</p>
-      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+      <div ref="feedbackEl" class="feedback-region" tabindex="-1">
+        <p v-if="success" class="success-message" role="status">{{ success }}</p>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+      </div>
 
       <section class="catalog-work-section" aria-labelledby="catalog-progress-title">
         <div class="catalog-section-heading"><div><h2 id="catalog-progress-title">{{ t('Setup progress') }}</h2><p>{{ t('Incomplete work is saved. Continue each area when its permission and evidence are available.') }}</p></div></div>
@@ -324,6 +357,8 @@ onMounted(load)
       <section v-else class="catalog-work-section" aria-labelledby="catalog-inventory-title"><div class="catalog-section-heading"><div><h2 id="catalog-inventory-title">{{ t('Inventory by assigned location') }}</h2><p>{{ t('Requires INVENTORY_VIEW. Inventory remains server-owned and is not hidden by catalog permissions.') }}</p></div></div></section>
 
       <dialog ref="retireDialog" class="terminal-dialog" aria-labelledby="retire-variant-title" aria-describedby="retire-variant-description" @cancel="closeRetire"><form method="dialog" @submit.prevent><h2 id="retire-variant-title">{{ t('Retire variant') }}</h2><p id="retire-variant-description">{{ t('Variant will stop accepting new orders. Existing orders and historical data will not be deleted.') }}</p><p v-if="pendingRetire"><strong>{{ pendingRetire.sku }}</strong> · {{ pendingRetire.color }} · EU {{ pendingRetire.size }}</p><div><button class="text-button" type="button" :disabled="!!busy" @click="closeRetire">{{ t('Cancel') }}</button><button class="primary-button" type="button" :disabled="!!busy" @click="confirmRetire">{{ t(busy.startsWith('retire:') ? 'Retiring…' : 'Retire variant') }}</button></div></form></dialog>
+      <dialog ref="priceDialog" class="terminal-dialog" aria-labelledby="price-variant-title" aria-describedby="price-variant-description" @cancel="closePriceDialog"><form method="dialog" @submit.prevent><h2 id="price-variant-title">{{ t('Confirm price change') }}</h2><p id="price-variant-description">{{ t('Update the current sell price for this variant. Existing orders keep their original price.') }}</p><p v-if="pendingPrice"><strong>{{ pendingPrice.variant.sku }}</strong> · {{ pendingPrice.variant.currentPrice == null ? t('Missing') : formatVnd(pendingPrice.variant.currentPrice) }} → <strong>{{ formatVnd(pendingPrice.amount) }}</strong></p><div><button class="text-button" type="button" :disabled="!!busy" @click="closePriceDialog">{{ t('Cancel') }}</button><button class="primary-button" type="button" :disabled="!!busy" @click="confirmPrice">{{ t('Confirm price change') }}</button></div></form></dialog>
+      <dialog ref="publishDialog" class="terminal-dialog" aria-labelledby="publish-variant-title" aria-describedby="publish-variant-description" @cancel="closePublishDialog"><form method="dialog" @submit.prevent><h2 id="publish-variant-title">{{ t('Confirm publication') }}</h2><p id="publish-variant-description">{{ t('Publishing makes this variant sellable. Barcode becomes locked after first publication.') }}</p><p v-if="pendingPublish"><strong>{{ pendingPublish.sku }}</strong> · {{ pendingPublish.color }} · EU {{ pendingPublish.size }} · {{ pendingPublish.currentPrice == null ? t('Missing') : formatVnd(pendingPublish.currentPrice) }}</p><div><button class="text-button" type="button" :disabled="!!busy" @click="closePublishDialog">{{ t('Cancel') }}</button><button class="primary-button" type="button" :disabled="!!busy" @click="confirmPublish">{{ t('Publish') }}</button></div></form></dialog>
     </template>
   </section>
 </template>

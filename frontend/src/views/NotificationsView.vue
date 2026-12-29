@@ -44,7 +44,6 @@ async function openOrder(item: OrderNotification) {
       unreadCount.value = result.unreadCount
     } catch {
       markFailed.value = true
-      return
     } finally { marking.value = false }
   }
   await router.push({ name: 'order-status', params: { id: item.orderId } })
@@ -76,11 +75,16 @@ onBeforeUnmount(() => controller.abort())
       </button>
       <div v-if="page || hasNext" class="orders-pagination">
         <button class="text-button" type="button" :disabled="marking || !page" @click="load(page - 1)">{{ t('Previous') }}</button>
-        <span>{{ page + 1 }}</span>
+        <span>{{ t('Page {page}', { page: page + 1 }) }}</span>
         <button class="text-button" type="button" :disabled="marking || !hasNext" @click="load(page + 1)">{{ t('Next') }}</button>
       </div>
     </div>
   </div>
+  <section v-else class="orders-page inline-state" role="status">
+    <h1>{{ t('Notifications unavailable') }}</h1>
+    <p>{{ t('This account does not have customer order notifications.') }}</p>
+    <RouterLink class="text-button" to="/">{{ t('Storefront') }}</RouterLink>
+  </section>
 </template>
 
 <style scoped>
