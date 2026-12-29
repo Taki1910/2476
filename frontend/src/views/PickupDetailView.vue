@@ -94,7 +94,11 @@ async function complete() {
     if (action === 'COLLECT') {
       const { fulfillmentId, totalAmount } = task.value
       const shift = shiftId.value
-      if (!cashDue.value || !shift || totalAmount == null || !hasPermission('POS_SELL')) return
+      if (!shift) {
+        error.value = t('Open a cashier shift at this location to collect cash.')
+        return
+      }
+      if (!cashDue.value || totalAmount == null || !hasPermission('POS_SELL')) return
       const result = await submitRetryableCommand(terminalCommand, JSON.stringify([action, fulfillmentId, shift, totalAmount]),
         key => operationsApi.collectCash(fulfillmentId!, shift, totalAmount, key))
       retryCollection.value = false
@@ -211,7 +215,7 @@ onMounted(load)
       <dialog ref="confirmDialog" class="terminal-dialog" aria-labelledby="fulfillment-dialog-title" aria-describedby="fulfillment-dialog-description" @cancel="closeDialog">
         <form method="dialog" @submit.prevent>
           <h2 id="fulfillment-dialog-title">{{ t(dialogTitle) }}</h2>
-          <p id="fulfillment-dialog-description">{{ t(dialogCopy) }} <strong v-if="dialogAction === 'COLLECT' && task.totalAmount != null">{{ formatVnd(task.totalAmount) }}</strong></p>
+          <p id="fulfillment-dialog-description"><strong>SC-{{ task.orderId.slice(0, 8).toUpperCase() }}</strong> · {{ t('{variants} variants · {quantity} units', { variants: task.itemCount, quantity: task.quantity }) }}. {{ t(dialogCopy) }} <strong v-if="dialogAction === 'COLLECT' && task.totalAmount != null">{{ formatVnd(task.totalAmount) }}</strong></p>
           <div><button class="text-button" type="button" @click="closeDialog">{{ t('Not yet') }}</button><button class="handover-button" type="button" @click="complete">{{ t(dialogAction === 'REFUSE' ? 'Record refused delivery' : dialogAction === 'COLLECT' ? (retryCollection ? 'Retry receipt' : 'Collect cash') : 'Confirm complete order') }}</button></div>
         </form>
       </dialog>
