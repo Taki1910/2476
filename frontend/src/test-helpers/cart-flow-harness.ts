@@ -201,6 +201,15 @@ export function installCartFlowHooks() {
     const sessionSaved = new Map<string, string>()
     vi.stubGlobal('sessionStorage', { getItem: (key: string) => sessionSaved.get(key) ?? null,
       setItem: (key: string, value: string) => sessionSaved.set(key, value), removeItem: (key: string) => sessionSaved.delete(key) })
+    const heldLocks = new Set<string>()
+    vi.stubGlobal('navigator', { locks: { async request<T>(name: string, optionsOrCallback: LockOptions | ((lock: Lock | null) => Promise<T>), maybeCallback?: (lock: Lock | null) => Promise<T>) {
+      const options = typeof optionsOrCallback === 'function' ? undefined : optionsOrCallback
+      const work = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback!
+      if (options?.ifAvailable && heldLocks.has(name)) return work(null)
+      heldLocks.add(name)
+      try { return await work({ name, mode: options?.mode ?? 'exclusive' }) }
+      finally { heldLocks.delete(name) }
+    } } })
     vi.stubGlobal('window', { setInterval: vi.fn(), clearInterval: vi.fn() })
     vi.stubGlobal('Document', class {})
     vi.stubGlobal('ShadowRoot', class {})

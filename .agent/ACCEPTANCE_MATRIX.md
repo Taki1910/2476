@@ -48,12 +48,11 @@ implementation/evidence; `Completed` rows require evidence.
 | REQ-MERCH-002 | Storefront Merchandising | Completed | Deterministic P5A candidates | Unit/frontend and later SQL regression | P5A plan/history; `docs/FINAL_FREEZE.md` |
 | REQ-AI-001 | AI | Completed | Proposal-only trust boundary | Architecture/security review | ADR-0008; AI Strategy |
 | REQ-FIT-001 | Fit Assistant | Completed | A4-calibrated photo guidance | Analyzer/unit/browser acceptance | ADR-0028; AI fitting evaluation |
-| REQ-FIT-002 | Fit Assistant | Completed | Usual-size quick path + optional photo path | Frontend tests | Progressive Fit design; `cart-flow.test.ts` |
+| REQ-FIT-002 | Fit Assistant | Completed | Usual-size quick path + optional photo path | Frontend tests | Progressive Fit design; `product-fit-flow.test.ts` |
 | REQ-AI-002 | AI | Completed | Optional manager copy/intent preview | 25 focused backend; 10 provider-contract; frontend/full regression | ADR-0042; `docs/FINAL_FREEZE.md` |
 | REQ-AI-003 | AI | Planned / Optional release gate | Live OpenAI provider smoke | Not run; key absent | Not a graduation-core blocker; `docs/FINAL_FREEZE.md` |
 | REQ-UX-001 | Frontend UX | Completed | Responsive accessible VI/EN surfaces; post-freeze Operations menu and locale-reactive cart toast | Frontend 330/330; typecheck/build; desktop and 390px browser | Frontend Architecture; readiness/freeze evidence; `AUTONOMOUS-UX-20261013` task |
 | REQ-UX-002 | Frontend UX | Cancelled | Dark theme | Decision audit | Intentionally light-only; readiness/freeze evidence |
-
 | REQ-UX-003 | Frontend UX | Completed | UX01–UX07 shopping & staff surfaces plus mobile comparison wrap/price CSS polish (`97156bf`, `e516838`) | Fresh real-browser acceptance on `/test-browser/ux05/` (1440/390) + live V1–V61 demo stack (WebP, UX01–UX07, Wave 5 Notifications, 320/390/768/1440px, 200% zoom equivalents); post-fix frontend 40/40 files, 504/504 PASS, typecheck/build PASS | `docs/UX_UPGRADE_VERIFICATION_20261229.md`; `artifacts/ux-003-20261229/`; `frontend/test-browser/ux05/` |
 
 ### 2026-10-20 incremental milestone evidence (no new registry IDs)

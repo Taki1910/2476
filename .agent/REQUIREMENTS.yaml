@@ -445,7 +445,7 @@ requirements:
     status: completed
     introduced: 2026-10-04
     superseded_by: null
-    evidence: [docs/superpowers/specs/2026-10-04-progressive-fit-assistant-design.md, frontend/src/cart-flow.test.ts, frontend/src/components/FitAssistant.vue]
+    evidence: [docs/superpowers/specs/2026-10-04-progressive-fit-assistant-design.md, frontend/src/product-fit-flow.test.ts, frontend/src/components/FitAssistant.vue]
     notes: Clarifies REQ-FIT-001 rather than replacing its photo-measurement calibration rule.
 
   - id: REQ-AI-002
@@ -478,7 +478,7 @@ requirements:
     status: completed
     introduced: unknown (backfill)
     superseded_by: null
-    evidence: [PRODUCT.md, docs/FRONTEND_ARCHITECTURE.md, docs/FINAL_PRODUCT_READINESS_EXECUTION_LEDGER.md, docs/FINAL_FREEZE.md, frontend/src/app-navigation.test.ts, frontend/src/cart-flow.test.ts]
+    evidence: [PRODUCT.md, docs/FRONTEND_ARCHITECTURE.md, docs/FINAL_PRODUCT_READINESS_EXECUTION_LEDGER.md, docs/FINAL_FREEZE.md, frontend/src/app-navigation.test.ts, frontend/src/cart-checkout.test.ts, frontend/src/storefront-ux-flow.test.ts]
     notes: Certified browser evidence includes desktop and 390px; historical matrices cover additional widths. Post-freeze 2026-10-13 navigation and locale polish has separate task/browser evidence; it does not promote the certified baseline.
 
   - id: REQ-UX-002
