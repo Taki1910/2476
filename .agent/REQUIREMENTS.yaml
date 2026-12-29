@@ -1,5 +1,5 @@
 version: 1
-updated: 2026-10-13
+updated: 2026-12-29
 allowed_statuses:
   - planned
   - in_progress
@@ -60,13 +60,26 @@ requirements:
 
   - id: REQ-SEC-003
     area: Identity and Access
-    requirement: Use hashed password-reset tokens and revoke sensitive sessions according to the account lifecycle; never restore plaintext compatibility.
-    source: AGENTS.md; BR-SEC-003; BR-SEC-101
+    requirement: Enforce BCrypt password hashing and authVersion-based session revocation; never restore plaintext password compatibility.
+    source: AGENTS.md; BR-SEC-003; docs/SECURITY_MODEL.md
     status: completed
     introduced: unknown (backfill)
     superseded_by: null
-    evidence: [docs/SECURITY_MODEL.md, docs/FINAL_FREEZE.md]
-    notes: Exact optional recovery-channel policies remain governed by SECURITY_MODEL open decisions.
+    evidence: [docs/SECURITY_MODEL.md, docs/FINAL_FREEZE.md, backend/src/main/java/com/shoecommerce/identity/SecurityConfiguration.java]
+    notes: Split from optional password reset on 2026-12-29 to match docs/SECURITY_MODEL.md; forgot-password/reset tokens are tracked separately in REQ-SEC-004.
+
+  - id: REQ-SEC-004
+    area: Identity and Access
+    requirement: Add optional forgot-password lifecycle with hashed single-use reset tokens, rate limiting, and verified recovery-channel delivery.
+    source: AGENTS.md; BR-SEC-101; docs/SECURITY_MODEL.md
+    status: planned
+    scope_disposition: future_scope
+    graduation_blocker: false
+    activation: explicit_new_admission_required
+    introduced: 2026-12-29
+    superseded_by: null
+    evidence: [docs/SECURITY_MODEL.md]
+    notes: Marked SHOULD / OPTIONAL outside Core MVP in docs/SECURITY_MODEL.md. Split from REQ-SEC-003 because no reset endpoint or external email/SMS channel is currently implemented.
 
   - id: REQ-CAT-001
     area: Catalog
@@ -121,12 +134,12 @@ requirements:
   - id: REQ-INV-002
     area: Inventory
     requirement: Make reserve, release, commit, receive, adjust, transfer, and return explicit transactional operations with immutable movements.
-    source: AGENTS.md; BR-INV-101 through BR-INV-112; ADR-0046
+    source: AGENTS.md; BR-INV-101 through BR-INV-112; ADR-0046; ADR-0048
     status: in_progress
     introduced: unknown (backfill)
     superseded_by: null
-    evidence: [docs/ADR/0046-inventory-transfer-lifecycle.md, docs/DOMAIN_MODEL.md, docs/LIFECYCLES.md, backend/src/main/java/com/shoecommerce/inventory/InventoryTransferService.java, backend/src/main/resources/db/migration/V36__inventory_transfer.sql, backend/src/test/java/com/shoecommerce/inventory/InventoryTransferExternalIT.java, frontend/src/views/InventoryTransfersView.vue]
-    notes: Reserve, release, commit, adjust, direct receive and multi-line Transfer DRAFT -> DISPATCHED -> RECEIVED are implemented. Physical-return movement remains unimplemented and blocked by REQ-FUL-003 Return/inspection evidence, so REQ-INV-002 remains in_progress.
+    evidence: [docs/ADR/0046-inventory-transfer-lifecycle.md, docs/ADR/0048-return-refund-and-size-exchange.md, docs/DOMAIN_MODEL.md, docs/LIFECYCLES.md, backend/src/main/java/com/shoecommerce/inventory/InventoryTransferService.java, backend/src/main/resources/db/migration/V36__inventory_transfer.sql, backend/src/main/resources/db/migration/V41__return_restock_movement.sql, backend/src/main/resources/db/migration/V50__exchange_issue_movement.sql, backend/src/test/java/com/shoecommerce/inventory/InventoryTransferExternalIT.java, frontend/src/views/InventoryTransfersView.vue]
+    notes: Reserve, release, commit, adjust, direct receive, multi-line Transfer, and Online VNPAY return restock / exchange issue movements (V41, V50) are implemented locally. Remains in_progress until cash-order returns and external VNPAY sandbox certification (REQ-PAY-003) are closed.
 
   - id: REQ-INV-003
     area: Inventory
@@ -279,8 +292,8 @@ requirements:
     graduation_blocker: false
     introduced: unknown (backfill)
     superseded_by: null
-    evidence: [docs/ADR/0048-return-refund-and-size-exchange.md]
-    notes: Admitted for Online VNPAY only. Release acceptance is pending the complete application, SQL Server concurrency and provider verification.
+    evidence: [docs/ADR/0048-return-refund-and-size-exchange.md, backend/src/main/resources/db/migration/V40__post_fulfillment_returns.sql, backend/src/main/resources/db/migration/V53__reversal_outbound_evidence_attribution.sql, backend/src/test/java/com/shoecommerce/payment/VnPayPaymentExternalIT.java]
+    notes: Online VNPAY return, partial refund, and size exchange (V40-V53) are implemented and locally verified against SQL Server, HTTP, and Chromium. Release acceptance remains pending external VNPAY sandbox certification (REQ-PAY-003); online cash returns remain deferred (ADR-0049).
 
   - id: REQ-POS-001
     area: POS
@@ -374,16 +387,16 @@ requirements:
 
   - id: REQ-NOT-001
     area: Notification
-    requirement: Add recipient/channel/preference/template/delivery/deduplication notification delivery without suppressing mandatory security or transaction notices.
-    source: AGENTS.md; BR-NOT-101 through BR-NOT-103
-    status: in_progress
+    requirement: Deliver mandatory transactional in-app notifications backed by a durable transactional outbox/inbox without suppressing security or transaction notices.
+    source: AGENTS.md; BR-NOT-101 through BR-NOT-103; ADR-0051
+    status: completed
     scope_disposition: wave_5_transactional_in_app
     graduation_blocker: false
     activation: project_owner_2026_12_13
     introduced: unknown (backfill)
     superseded_by: null
-    evidence: []
-    notes: Wave 5 admits mandatory order, payment, fulfillment and return messages in-app only. No marketing or external channels.
+    evidence: [docs/ADR/0051-transactional-in-app-notifications.md, backend/src/main/resources/db/migration/V61__transactional_inbox.sql, backend/src/main/java/com/shoecommerce/notification/NotificationIntents.java, backend/src/main/java/com/shoecommerce/notification/NotificationDeliveryService.java, backend/src/main/java/com/shoecommerce/notification/NotificationInboxService.java, backend/src/main/java/com/shoecommerce/notification/NotificationController.java, backend/src/test/java/com/shoecommerce/notification/NotificationExternalIT.java, frontend/src/notifications.ts, frontend/src/views/NotificationsView.vue, frontend/src/notifications.test.ts]
+    notes: Completed for Wave 5 transactional in-app scope (all 16 event types wired, conditional SQL claim/lease recovery/bounded 5-retry worker, no-store/CSRF/ORDER_PLACE inbox API, unit + SQL Server + frontend tests passed 2026-12-29). Marketing and external email/push/SMS channels remain deferred.
 
   - id: REQ-MERCH-001
     area: Storefront Merchandising

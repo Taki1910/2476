@@ -1,49 +1,34 @@
 # Session Brief
 
-task_id: POST-AUD03-GATE-CLOSURE
+task_id: TECH-DEBT-P0-P1-20261229
 task_status: DONE
 worker_lifecycle: COMPLETE
 reconciliation: RECONCILED
-generated_from: AGENTS.md; complete .agent ledger; V36 candidate/API/browser evidence; official VNPAY 2.1.0 material; focused regression; git branch/HEAD/status observed 2026-10-13
+generated_from: AGENTS.md; .agent ledger; docs/CURRENT_BASELINE.md; verified unit, SQL V61, and frontend runs on 2026-12-29
 
 ## Goal
 
-Preserve the closed V36 technical/visual gate and prepared REQ-PAY-003 matrix;
-await explicit user decisions without promoting a database, exposing an IPN or
-admitting/executing the external sandbox campaign automatically.
+Close P0 + P1 technical debt: complete Wave 5 transactional in-app notifications (ADR-0051), split optional password reset out of REQ-SEC-003, add CI & clean JDK 25 / compiler / router warnings, sync all living docs to V61, rotate CURRENT_STATE.md, clean verified-empty root leftovers + git gc, and merge cleanly to `main` (without pushing).
 
 ## Verified durable state
 
-- Branch `codex/remediation-audit-20260913`, HEAD
-  `3170a896cd7cbe6f9575a4cbfeb1651cb1d8697f`; dirty worktree remains user-owned.
-- Latest certified product baseline remains `docs/FINAL_FREEZE.md`.
-- V36 candidate `shoe_commerce_v36_demo_candidate_20261012_232455` passed the
-  authorized integration gates but is not promoted or certified as the baseline.
-- Complete ledger reconciliation: 46 IDs; 38 completed, 1 in progress, 4 planned,
-  2 superseded and 1 cancelled; registry and matrix have no orphan IDs.
-- Real desktop/mobile browser verification passed against the V36 candidate;
-  promotion assessment is `V36 DEMO PROMOTION READY`, but no datasource changed.
-- `docs/REQ-PAY-003-VNPAY-SANDBOX-CERTIFICATION-PLAN.md` records the external
-  campaign prerequisites and A-E evidence matrix. REQ-PAY-003 remains planned.
+- Schema: SQL Server, Flyway **V1–V61** continuous.
+- Historical certified baseline remains `docs/FINAL_FREEZE.md` (V1–V33).
+- Wave 5 Notifications (`REQ-NOT-001`): `completed` for transactional in-app scope (all 16 events wired, conditional SQL claim/lease recovery/5-retry worker, 3 `/api/v1/notifications/**` endpoints).
+- Security split: `REQ-SEC-003` (`completed`: BCrypt + `authVersion` revocation + no plaintext); `REQ-SEC-004` (`planned`: optional forgot-password / hashed reset tokens).
+- Verification (2026-12-29): backend unit **207/207 PASS** (0 deprecation/unchecked warnings, 0 Mockito JDK 25 warnings); SQL Server V1–V61 acceptance **135/135 PASS**; frontend **36/36 files / 504/504 PASS**, `vue-tsc -b` + `vite build` PASS (0 Vue Router warnings).
+- CI: `.github/workflows/ci.yml` added. No new frontend dependencies installed.
 
 ## Must preserve
 
-- Dirty user-owned working tree; no Git state-changing operations.
-- Requirement IDs and supersession/cancellation history.
-- Server authority for inventory, pricing, payment, authorization and publication.
-- P5A/manual Storefront fallback when optional AI is unavailable.
+- Historical certificates (`docs/FINAL_FREEZE.md`, `docs/PHASE_*_CERTIFICATION.md`) and `.agent/archive/CURRENT_STATE_2026_ARCHIVE.md`.
+- Local `artifacts/` (gitignored evidence) and `frontend/test-browser/ux05/` (`REQ-UX-003`).
+- Non-empty review folders `frontend-review-package/` and `frontend-review-package-compact/` (left untouched pending user decision).
 
 ## Open items
 
-- REQ-AI-003, REQ-PAY-003, REQ-FUL-003 and REQ-NOT-001 remain planned/deferred.
-- REQ-INV-002 remains in progress only because Physical Return is NOT IMPLEMENTED
-  and blocked by REQ-FUL-003 Return/inspection evidence.
-- Merchant sandbox credentials, an approved public HTTPS IPN and provider-issued
-  live evidence do not exist in project evidence. Never infer certification from
-  local tests or expose localhost without separate approval/security review.
+- `REQ-PAY-003` (VNPAY live sandbox), `REQ-AI-003` (live OpenAI smoke), `REQ-UX-003` (browser visual acceptance), `REQ-SEC-004` (forgot-password), `REQ-FUL-003` / `REQ-INV-002` (sandbox certification + deferred cash returns).
 
 ## Next exact action
 
-Ask the user to authorize database promotion separately or admit the prepared
-REQ-PAY-003 sandbox campaign with an approved HTTPS callback design and out-of-
-band secret injection. Do not begin either automatically.
+Begin P2 technical-debt wave only when requested (split oversized services/tests/CSS, compress PNG product assets to WebP, remove deprecated v1 endpoints and reverse `platform` imports).

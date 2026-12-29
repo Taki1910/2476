@@ -77,6 +77,10 @@ changes to an accepted decision follow the supersession rules above.
 - [0045 — Manual VNPAY QueryDr reconciliation](0045-manual-vnpay-querydr-reconciliation.md)
 - [0046 — Scoped inventory transfer lifecycle](0046-inventory-transfer-lifecycle.md)
 - [0047 — Banner-linked public voucher codes](0047-banner-linked-public-voucher-code.md)
+- [0048 — Post-fulfillment return, partial refund, and size exchange](0048-return-refund-and-size-exchange.md)
+- [0049 — Online cash checkout (COD and pay at pickup)](0049-online-cash-checkout.md)
+- [0050 — Delivery estimates and branch availability](0050-delivery-and-branch-availability.md)
+- [0051 — Transactional in-app notifications](0051-transactional-in-app-notifications.md)
 
 Accepted through the current remediation plan approval; implementation evidence is recorded separately in CURRENT_BASELINE.
 
