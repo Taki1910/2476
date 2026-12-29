@@ -77,10 +77,10 @@ class DemoDataBootstrapExternalIT {
         assertThat(jdbc.queryForObject("SELECT width_profile FROM catalog_shoe_fit_profile profiles JOIN catalog_product products ON products.id = profiles.product_id WHERE products.name = 'City Loafer'", String.class)).isEqualTo("WIDE");
         var media = s14Media();
         assertThat(media).containsExactly(
-                Map.of("name", "Basket Retro", "hero_image", "/products/basket-retro.png", "primary_image", "/products/basket-retro.png"),
-                Map.of("name", "City Loafer", "hero_image", "/products/city-loafer.png", "primary_image", "/products/city-loafer.png"),
-                Map.of("name", "Trail Edge", "hero_image", "/products/trail-edge.png", "primary_image", "/products/trail-edge.png"),
-                Map.of("name", "Urban Hiker", "hero_image", "/products/urban-hiker.png", "primary_image", "/products/urban-hiker.png"));
+                Map.of("name", "Basket Retro", "hero_image", "/products/basket-retro-1200.webp", "primary_image", "/products/basket-retro-1200.webp"),
+                Map.of("name", "City Loafer", "hero_image", "/products/city-loafer-1200.webp", "primary_image", "/products/city-loafer-1200.webp"),
+                Map.of("name", "Trail Edge", "hero_image", "/products/trail-edge-1200.webp", "primary_image", "/products/trail-edge-1200.webp"),
+                Map.of("name", "Urban Hiker", "hero_image", "/products/urban-hiker-1200.webp", "primary_image", "/products/urban-hiker-1200.webp"));
 
         seedAt("2026-08-31T12:00:00Z");
         assertThat(historyEvidence()).isEqualTo(initial);
@@ -97,10 +97,10 @@ class DemoDataBootstrapExternalIT {
                 WHERE p.name IN ('Lite Runner', 'Form Trainer')
                 GROUP BY p.name, p.primary_image, p.hero_image, f.width_profile ORDER BY p.name
                 """)).containsExactly(
-                Map.of("name", "Form Trainer", "primary_image", "/products/form-trainer.png",
-                        "hero_image", "/products/form-trainer-details.png", "width_profile", "WIDE", "size_count", 4),
-                Map.of("name", "Lite Runner", "primary_image", "/products/lite-runner.png",
-                        "hero_image", "/products/lite-runner-details.png", "width_profile", "REGULAR", "size_count", 4));
+                Map.of("name", "Form Trainer", "primary_image", "/products/form-trainer-1200.webp",
+                        "hero_image", "/products/form-trainer-details-1200.webp", "width_profile", "WIDE", "size_count", 4),
+                Map.of("name", "Lite Runner", "primary_image", "/products/lite-runner-1200.webp",
+                        "hero_image", "/products/lite-runner-details-1200.webp", "width_profile", "REGULAR", "size_count", 4));
     }
 
     @Test

@@ -11,6 +11,7 @@ import {
 import StorefrontSectionPreview from '../components/StorefrontSectionPreview.vue'
 import { formatVnd } from '../format'
 import { t } from '../i18n'
+import { productListingImage } from '../product-media'
 import {
   CTA_KINDS, MEDIA_OPTIONS, SECTION_TYPES, addProduct, addSection, applyAssistantCopy, applyCandidateToDraft, canPublish,
   candidateQueryForIntent, draftFingerprint, fromRevision, moveProduct, moveSection, removeProduct, removeSection, toSectionInput,
@@ -475,7 +476,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       <ol v-else class="storefront-candidate-list">
         <li v-for="candidate in visibleCandidates" :key="candidate.productId">
           <div class="storefront-candidate-media">
-            <img v-if="candidate.imageUrl" :src="candidate.imageUrl" :alt="candidate.name" loading="lazy">
+            <img v-if="candidate.imageUrl" :src="productListingImage(candidate.imageUrl)" :alt="candidate.name" loading="lazy">
             <span v-else>{{ t('No product image') }}</span>
           </div>
           <div class="storefront-candidate-body">
@@ -605,7 +606,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
           <fieldset v-if="activeSection.type === 'HERO_BANNER'" class="storefront-media-options">
             <legend>{{ t('Controlled media') }}</legend>
             <label v-for="([key, url], index) in MEDIA_OPTIONS" :key="key" :data-selected="activeSection.mediaKey === key">
-              <input v-model="activeSection.mediaKey" type="radio" :value="key" :disabled="!!operation"><img :src="url" alt=""><span>{{ index + 1 }} · {{ t(key === 'THREE_WAYS_HOME' ? 'Three ways to move' : key) }}</span>
+              <input v-model="activeSection.mediaKey" type="radio" :value="key" :disabled="!!operation"><img :src="productListingImage(url)" alt=""><span>{{ index + 1 }} · {{ t(key === 'THREE_WAYS_HOME' ? 'Three ways to move' : key) }}</span>
             </label>
           </fieldset>
 
@@ -613,7 +614,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
             <legend>{{ t('Curated products') }} · {{ activeSection.productIds.length }}/8</legend>
             <label>{{ t('Search valid products') }}<input v-model="productQuery" type="search" autocomplete="off"></label>
             <ul v-if="filteredProducts.length" class="storefront-product-results">
-              <li v-for="product in filteredProducts" :key="product.id"><img :src="product.primaryImage || product.heroImage || '/products/placeholder.svg'" :alt="product.name" loading="lazy"><span><strong>{{ product.name }}</strong><small>{{ product.category || product.collection || '—' }} · {{ product.availableVariantCount ? t('Available') : t('Unavailable') }}</small></span><button type="button" :disabled="!!operation || activeSection.productIds.includes(product.id) || activeSection.productIds.length >= 8" @click="addCollectionProduct(activeSection, product.id)">{{ t(activeSection.productIds.includes(product.id) ? 'Selected' : 'Add') }}</button></li>
+              <li v-for="product in filteredProducts" :key="product.id"><img :src="productListingImage(product.primaryImage || product.heroImage || '/products/placeholder.svg')" :alt="product.name" loading="lazy"><span><strong>{{ product.name }}</strong><small>{{ product.category || product.collection || '—' }} · {{ product.availableVariantCount ? t('Available') : t('Unavailable') }}</small></span><button type="button" :disabled="!!operation || activeSection.productIds.includes(product.id) || activeSection.productIds.length >= 8" @click="addCollectionProduct(activeSection, product.id)">{{ t(activeSection.productIds.includes(product.id) ? 'Selected' : 'Add') }}</button></li>
             </ul>
             <p v-else class="storefront-selector-empty">{{ t('No products match this search.') }}</p>
             <ol v-if="activeSection.productIds.length" class="storefront-selected-products">

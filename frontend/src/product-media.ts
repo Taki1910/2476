@@ -1,12 +1,14 @@
+const CONTROLLED_PRODUCT_RASTER = /^\/products\/([^/?#]+?)(?:-(?:640|1200))?\.(?:png|webp)$/
+
 export const PRODUCT_IMAGE_PLACEHOLDER = '/products/placeholder.svg'
 export const productAlt = (name: string, description?: string) => description?.trim() || name
 export const productListingImage = (source: string) =>
-  /^\/products\/[^/?#]+\.png$/.test(source)
-    ? source.replace(/\.png$/, '-640.webp')
+  CONTROLLED_PRODUCT_RASTER.test(source)
+    ? source.replace(CONTROLLED_PRODUCT_RASTER, '/products/$1-640.webp')
     : source
 export const productDetailImage = (source: string) =>
-  /^\/products\/[^/?#]+\.png$/.test(source)
-    ? source.replace(/\.png$/, '-1200.webp')
+  CONTROLLED_PRODUCT_RASTER.test(source)
+    ? source.replace(CONTROLLED_PRODUCT_RASTER, '/products/$1-1200.webp')
     : source
 
 export function handleProductImageError(event: Event) {

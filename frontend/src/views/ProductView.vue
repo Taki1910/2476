@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
       <section class="product-decision">
         <div class="product-media-region">
           <figure class="product-detail-figure">
-            <div class="product-detail-image"><picture><source v-if="productDetailImage(mainImageSource) !== mainImageSource" :srcset="productDetailImage(mainImageSource)" media="(min-width: 641px)" type="image/webp" /><source v-if="productListingImage(mainImageSource) !== mainImageSource" :srcset="productListingImage(mainImageSource)" media="(max-width: 640px)" type="image/webp" /><img :src="mainImageSource" :alt="mainImageAlt" width="1456" height="1092" fetchpriority="high" @error="handleMainImageError" /></picture></div>
+            <div class="product-detail-image"><picture><source v-if="productDetailImage(mainImageSource) !== mainImageSource" :srcset="productDetailImage(mainImageSource)" media="(min-width: 641px)" type="image/webp" /><source v-if="productListingImage(mainImageSource) !== mainImageSource" :srcset="productListingImage(mainImageSource)" media="(max-width: 640px)" type="image/webp" /><img :src="productDetailImage(mainImageSource)" :alt="mainImageAlt" width="1456" height="1092" fetchpriority="high" @error="handleMainImageError" /></picture></div>
             <figcaption>{{ t('Illustrative product view. Your color and size selection below is what applies to the cart.') }}</figcaption>
           </figure>
           <div v-if="product.media.length > 1" class="product-media-picker" role="group" :aria-label="t('Product images')">

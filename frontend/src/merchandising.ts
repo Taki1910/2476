@@ -1,14 +1,14 @@
 export const SECTION_TYPES = ['HERO_BANNER', 'PRODUCT_COLLECTION', 'PROMOTION_SPOTLIGHT'] as const
 export const CTA_KINDS = ['PRODUCT_DETAIL', 'CATALOG_SEARCH', 'PROMOTION_DETAIL', 'OFFERS'] as const
 export const MEDIA_OPTIONS = [
-  ['COURT_CLASSIC', '/products/court-classic.png'],
-  ['METRO_RUNNER', '/products/metro-runner.png'],
-  ['STUDIO_LOW', '/products/studio-low.png'],
-  ['TRAIL_FORM', '/products/trail-form.png'],
-  ['AFTER_DARK', '/products/after-dark.png'],
-  ['DAILY_CANVAS', '/products/daily-canvas.png'],
-  ['COURT_HIGH', '/products/court-high.png'],
-  ['PACE_KNIT', '/products/pace-knit.png'],
+  ['COURT_CLASSIC', '/products/court-classic-1200.webp'],
+  ['METRO_RUNNER', '/products/metro-runner-1200.webp'],
+  ['STUDIO_LOW', '/products/studio-low-1200.webp'],
+  ['TRAIL_FORM', '/products/trail-form-1200.webp'],
+  ['AFTER_DARK', '/products/after-dark-1200.webp'],
+  ['DAILY_CANVAS', '/products/daily-canvas-1200.webp'],
+  ['COURT_HIGH', '/products/court-high-1200.webp'],
+  ['PACE_KNIT', '/products/pace-knit-1200.webp'],
   ['THREE_WAYS_HOME', '/products/three-ways-home.jpg'],
 ] as const
 

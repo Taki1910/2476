@@ -6,7 +6,9 @@ Prompt direction: realistic editorial studio photography of one unbranded shoe, 
 
 Use is limited to this project's demo and documentation unless the project owner establishes a separate distribution policy.
 
-On 2026-12-01, OpenAI ImageGen generated independent product mockups for Lite Runner (gray knit, white running foam with segmented rubber pads) and Form Trainer (black mesh, sand rubber outsole). The side views use the catalog's ivory backdrop, charcoal pedestal and restrained pink accent. Each detail image uses its corresponding side view as a reference and pairs a top view with the full outsole. The demo uses these four PNGs and 640px WebP listing thumbnails.
+The demo now stores and serves only optimized WebP derivatives (`-640.webp` for listings and `-1200.webp` for details); the raw multi-MB source PNGs were removed from the repository on 2026-12-29 while legacy `.png` URLs stored in older databases are rewritten automatically on the frontend.
+
+On 2026-12-01, OpenAI ImageGen generated independent product mockups for Lite Runner (gray knit, white running foam with segmented rubber pads) and Form Trainer (black mesh, sand rubber outsole). The side views use the catalog's ivory backdrop, charcoal pedestal and restrained pink accent. Each detail image uses its corresponding side view as a reference and pairs a top view with the full outsole. The demo uses their `-640.webp` and `-1200.webp` WebP derivatives.
 
 The `three-ways-*.jpg` files are the reviewed ImageGen HOME banner and its three mobile crops. From left to right, the campaign shows Lite Runner by a river, Form Trainer on a track and Daily Canvas by a café. The banner review records the source brief and comparison with two Gemini versions.
 

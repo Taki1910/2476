@@ -23,6 +23,8 @@ describe('product media fallback', () => {
 
   it('serves the 640px WebP derivative for controlled listing artwork including the two details thumbnails', () => {
     expect(productListingImage('/products/city-loafer.png')).toBe('/products/city-loafer-640.webp')
+    expect(productListingImage('/products/city-loafer-1200.webp')).toBe('/products/city-loafer-640.webp')
+    expect(productListingImage('/products/city-loafer-640.webp')).toBe('/products/city-loafer-640.webp')
     expect(productListingImage('/products/lite-runner-details.png')).toBe('/products/lite-runner-details-640.webp')
     expect(productListingImage('/products/form-trainer-details.png')).toBe('/products/form-trainer-details-640.webp')
     expect(productListingImage(PRODUCT_IMAGE_PLACEHOLDER)).toBe(PRODUCT_IMAGE_PLACEHOLDER)
@@ -31,6 +33,7 @@ describe('product media fallback', () => {
 
   it('serves the 1200px WebP derivative for controlled detail artwork and passes through non-matching paths', () => {
     expect(productDetailImage('/products/city-loafer.png')).toBe('/products/city-loafer-1200.webp')
+    expect(productDetailImage('/products/city-loafer-640.webp')).toBe('/products/city-loafer-1200.webp')
     expect(productDetailImage('/products/lite-runner-details.png')).toBe('/products/lite-runner-details-1200.webp')
     expect(productDetailImage(PRODUCT_IMAGE_PLACEHOLDER)).toBe(PRODUCT_IMAGE_PLACEHOLDER)
     expect(productDetailImage('https://cdn.example/shoe.png')).toBe('https://cdn.example/shoe.png')
