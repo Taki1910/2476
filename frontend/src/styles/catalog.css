@@ -173,6 +173,8 @@
 .comparison-table th a { color: inherit; }
 .comparison-table thead th:not(:first-child) > a:first-of-type { display: block; font-weight: 800; margin-bottom: .35rem; }
 .comparison-table thead th .text-button { display: inline-flex; align-items: center; min-height: 44px; margin-right: .75rem; font-size: .8rem; overflow-wrap: normal; word-break: normal; text-align: left; line-height: 1.25; }
+.comparison-table .price-original { display: block; white-space: nowrap; overflow-wrap: normal; }
+.comparison-table td .product-promo-pill { margin-top: .25rem; }
 .comparison-hint { margin-bottom: 0; }
 .comparison-mobile { display: none; }
 .product-card:hover {
