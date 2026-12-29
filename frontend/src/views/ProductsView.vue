@@ -14,6 +14,7 @@ const loading = ref(true)
 const creating = ref(false)
 const showCreate = ref(false)
 const error = ref('')
+const createError = ref('')
 const draft = reactive({ name: '', category: '', collection: '', heroImage: '', primaryImage: '' })
 
 async function load() {
@@ -32,8 +33,8 @@ function price(product: ManagerProductListItem) {
 }
 
 async function createProduct() {
-  if (!draft.name.trim()) { error.value = t('Enter a product name.'); return }
-  creating.value = true; error.value = ''
+  if (!draft.name.trim()) { createError.value = t('Enter a product name.'); return }
+  creating.value = true; createError.value = ''
   try {
     const created = await operationsApi.createManagerProduct({
       name: draft.name.trim(), category: draft.category.trim() || null,
@@ -41,7 +42,7 @@ async function createProduct() {
       primaryImage: draft.primaryImage.trim() || null,
     })
     await router.push(`/operations/products/${created.id}`)
-  } catch (reason) { error.value = errorCopy(reason) }
+  } catch (reason) { createError.value = errorCopy(reason) }
   finally { creating.value = false }
 }
 
@@ -64,6 +65,7 @@ onMounted(load)
         <label><span>{{ t('Hero image reference') }}</span><input v-model.trim="draft.heroImage" maxlength="255" :disabled="creating"></label>
         <label><span>{{ t('Primary image reference') }}</span><input v-model.trim="draft.primaryImage" maxlength="255" :disabled="creating"></label>
       </div>
+      <p v-if="createError" class="form-error" role="alert">{{ createError }}</p>
       <button class="primary-button" type="submit" :disabled="creating">{{ t(creating ? 'Creating…' : 'Create and continue') }}</button>
     </form>
 
