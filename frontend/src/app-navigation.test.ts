@@ -11,7 +11,7 @@ afterEach(() => { session.account = undefined; setLocale('en') })
 it('makes permitted staff destinations discoverable in one named operations menu', async () => {
   session.account = { accountId: 'staff', login: 'staff', roles: [], permissions: ['POS_SELL', 'INVENTORY_TRANSFER'] }
   setLocale('en')
-  const router = createRouter({ history: createMemoryHistory(), routes: ['/', '/promotions', '/cart', '/operations/pos', '/operations/inventory/transfers']
+  const router = createRouter({ history: createMemoryHistory(), routes: ['/', '/promotions', '/cart', '/operations/fulfillments', '/operations/pos', '/operations/inventory/transfers']
     .map(path => ({ path, component: { template: '<p>Work</p>' } })) })
   await router.push('/operations/pos')
   await router.isReady()

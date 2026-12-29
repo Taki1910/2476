@@ -86,7 +86,7 @@ class PaymentReconciliationServiceTest {
         winner.complete("PENDING", "SUCCEEDED", true, NOW);
         when(fixture.commands.findByActorAccountPublicIdAndIdempotencyKey(
                 fixture.actor.publicId(), "same-key"))
-                .thenReturn(Optional.empty(), Optional.of(winner), Optional.of(winner));
+                .thenReturn(Optional.empty()).thenReturn(Optional.of(winner));
         when(fixture.commands.saveAndFlush(any())).thenThrow(
                 new DataIntegrityViolationException("concurrent idempotency claim"));
         when(fixture.commands.findLockedByPublicId(winner.publicId())).thenReturn(Optional.of(winner));

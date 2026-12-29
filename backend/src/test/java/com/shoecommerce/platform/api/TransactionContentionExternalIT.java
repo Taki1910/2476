@@ -113,7 +113,7 @@ class TransactionContentionExternalIT {
 
         MvcResult mismatch = execute("deadlock-victim", "changed-payload", 1, 2, true, -1);
         assertThat(mismatch.getResponse().getStatus()).isEqualTo(409);
-        assertThat(body(mismatch).get("code").asText()).isEqualTo("IDEMPOTENCY_KEY_CONFLICT");
+        assertThat(body(mismatch).get("code").asString()).isEqualTo("IDEMPOTENCY_KEY_CONFLICT");
         assertThat(effectCount("deadlock-victim")).isOne();
     }
 
@@ -149,7 +149,7 @@ class TransactionContentionExternalIT {
         JsonNode problem = body(duplicate);
         assertThat(duplicate.getResponse().getStatus()).isEqualTo(500);
         assertThat(probe.lastSqlError()).isIn(2601, 2627);
-        assertThat(problem.get("code").asText()).isEqualTo("HTTP_500");
+        assertThat(problem.get("code").asString()).isEqualTo("HTTP_500");
         assertThat(problem.has("retryable")).isFalse();
         assertThat(problem.has("reuseSameIdempotencyKey")).isFalse();
         assertThat(effectCount("unique-b")).isZero();
@@ -170,7 +170,7 @@ class TransactionContentionExternalIT {
         JsonNode problem = body(result);
         assertThat(result.getResponse().getStatus()).isEqualTo(status);
         assertThat(result.getResponse().getHeader("Retry-After")).isNull();
-        assertThat(problem.get("code").asText()).isEqualTo("CONCURRENCY_RETRY_REQUIRED");
+        assertThat(problem.get("code").asString()).isEqualTo("CONCURRENCY_RETRY_REQUIRED");
         assertThat(problem.get("retryable").asBoolean()).isTrue();
         assertThat(problem.get("reuseSameIdempotencyKey").asBoolean()).isTrue();
         assertThat(result.getResponse().getContentAsString())

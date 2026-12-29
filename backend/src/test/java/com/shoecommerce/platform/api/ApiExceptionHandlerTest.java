@@ -108,7 +108,7 @@ class ApiExceptionHandlerTest {
         var response = new ApiExceptionHandler().handleMaxUploadSizeExceededException(
                 new MaxUploadSizeExceededException(5L * 1024 * 1024),
                 new HttpHeaders(),
-                HttpStatus.PAYLOAD_TOO_LARGE,
+                HttpStatus.CONTENT_TOO_LARGE,
                 new ServletWebRequest(new MockHttpServletRequest()));
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);

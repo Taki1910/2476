@@ -162,8 +162,8 @@ class VerticalSlice2CustomerCatalogExternalIT {
                 HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200);
         JsonNode body = json.readTree(response.body());
-        assertThat(body.at("/presentation/summary/vi").asText()).isEqualTo("VI");
-        assertThat(body.at("/presentation/summary/en").asText()).isEqualTo("EN");
+        assertThat(body.at("/presentation/summary/vi").asString()).isEqualTo("VI");
+        assertThat(body.at("/presentation/summary/en").asString()).isEqualTo("EN");
         assertThat(body.at("/presentation").has("entityVersion")).isFalse();
         assertThat(body.at("/presentation").has("revisionNumber")).isFalse();
         assertThat(body.at("/presentation").has("status")).isFalse();

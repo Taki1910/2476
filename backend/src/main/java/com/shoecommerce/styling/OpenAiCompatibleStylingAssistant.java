@@ -145,12 +145,12 @@ final class OpenAiCompatibleStylingAssistant implements StylingAssistant {
     private RawStylingAdvice parseAdvice(String rawBody) {
         try {
             JsonNode envelope = json.readTree(rawBody);
-            String content = envelope.path("choices").path(0).path("message").path("content").asText("");
+            String content = envelope.path("choices").path(0).path("message").path("content").asString("");
             if (content.isBlank()) throw invalid();
             String cleaned = stripCodeFence(content);
             JsonNode node = json.readTree(cleaned);
             String observed = boundedText(node.path("outfitObserved"), 160);
-            CompatibilityLevel level = parseLevel(node.path("compatibilityLevel").asText(""));
+            CompatibilityLevel level = parseLevel(node.path("compatibilityLevel").asString(""));
             List<String> reasons = parseReasons(node.path("reasons"));
             String advice = boundedText(node.path("stylingAdvice"), 220);
             List<UUID> alternativeIds = parseIds(node.path("suggestedAlternativeIds"));
@@ -192,7 +192,7 @@ final class OpenAiCompatibleStylingAssistant implements StylingAssistant {
         for (JsonNode item : array) {
             if (!item.isString()) continue;
             try {
-                out.add(UUID.fromString(item.asText().trim()));
+                out.add(UUID.fromString(item.asString().trim()));
             } catch (IllegalArgumentException ignored) {
                 // Non-UUID suggestion strings are dropped cleanly before catalog validation.
             }
@@ -202,7 +202,7 @@ final class OpenAiCompatibleStylingAssistant implements StylingAssistant {
 
     private static String boundedText(JsonNode node, int maxLength) {
         if (!node.isString()) throw invalid();
-        String text = node.asText().trim();
+        String text = node.asString().trim();
         if (text.isEmpty() || text.length() > maxLength) throw invalid();
         return text;
     }

@@ -101,10 +101,10 @@ class OpenAiCompatibleStylingAssistantTest {
         assertThat(result.suggestedAlternativeIds()).containsExactly(candidateId);
 
         JsonNode sent = json.readTree(capturedBody.get());
-        assertThat(sent.path("model").asText()).isEqualTo("deepseek-flash");
+        assertThat(sent.path("model").asString()).isEqualTo("deepseek-flash");
         assertThat(sent.path("store").asBoolean()).isFalse();
-        assertThat(sent.path("thinking").path("type").asText()).isEqualTo(disableThinking ? "disabled" : "");
-        assertThat(sent.path("messages").path(1).path("content").path(1).path("image_url").path("url").asText())
+        assertThat(sent.path("thinking").path("type").asString()).isEqualTo(disableThinking ? "disabled" : "");
+        assertThat(sent.path("messages").path(1).path("content").path(1).path("image_url").path("url").asString())
                 .startsWith("data:image/jpeg;base64,");
     }
 
