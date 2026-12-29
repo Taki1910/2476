@@ -190,8 +190,9 @@
   .comparison-mobile-picker h3 { grid-column: 1 / -1; margin: 0; }
   .comparison-mobile-picker label { display: grid; gap: .3rem; font-weight: 700; }
   .comparison-mobile-picker select { width: 100%; min-height: 44px; padding: .5rem; font: inherit; }
-  .comparison-table th:first-child { width: 6rem; }
+  .comparison-table th:first-child { width: 5.5rem; }
   .comparison-table th, .comparison-table td { padding: .45rem; font-size: .82rem; }
+  .comparison-table thead th .text-button { margin-right: 0; font-size: .78rem; }
   .comparison-table-wrap { overflow: hidden; }
   .comparison-controls { justify-content: flex-start; }
 }
