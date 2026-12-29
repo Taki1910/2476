@@ -453,9 +453,9 @@ class VerticalSlice3CheckoutExternalIT {
         HttpResponse<String> legacy = request(a, "/api/v1/orders", "{\"reservationId\":\"" + UUID.randomUUID() + "\"}", "legacy-order");
         assertThat(legacy.statusCode()).isEqualTo(405); // GET /orders now exists; direct POST is still forbidden.
 
-        // Retired legacy single-variant checkout endpoint must no longer be mapped.
+        // Retired legacy single-variant checkout endpoint is no longer mapped; GET /orders/{orderId} matches /checkout so POST returns 405.
         assertThat(request(a, "/api/v1/orders/checkout", "{\"quoteId\":\"" + quote.id() + "\"}", "retired-key").statusCode())
-                .isEqualTo(404);
+                .isEqualTo(405);
 
         var cartDemand = List.of(line(fixture.variant(), 1));
         var cartQuote = cartPricing.quote(fixture.customerA(), cartDemand);
