@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string] $BaseUrl = 'http://127.0.0.1:8080/api/v1',
     [string] $Username = 'manager.demo',
@@ -114,10 +114,10 @@ $byName = @{}
 @('After Dark', 'Court Classic', 'Court High', 'Basket Retro', 'Trail Form', 'Urban Hiker', 'Trail Edge', 'City Loafer') |
     ForEach-Object { $byName[$_] = Require-One $products $_ }
 $expectedMedia = [ordered]@{
-    'Basket Retro' = '/products/basket-retro.png'
-    'Urban Hiker' = '/products/urban-hiker.png'
-    'Trail Edge' = '/products/trail-edge.png'
-    'City Loafer' = '/products/city-loafer.png'
+    'Basket Retro' = '/products/basket-retro-1200.webp'
+    'Urban Hiker' = '/products/urban-hiker-1200.webp'
+    'Trail Edge' = '/products/trail-edge-1200.webp'
+    'City Loafer' = '/products/city-loafer-1200.webp'
 }
 foreach ($entry in $expectedMedia.GetEnumerator()) {
     $product = $byName[$entry.Key]
@@ -172,8 +172,8 @@ if ($namedPromotions.Count -eq 1) {
     Write-Host "Created and published canonical City Edit 15 family $($promotion.familyId)."
 }
 
-$bannerOffers = @($allPromotions | Where-Object { $_.name -eq 'DEMO BANNER 15' -and $_.status -eq 'PUBLISHED' -and $_.acquisitionMode -eq 'CODE' -and $_.normalizedCode -eq 'BANNER15' -and $_.publiclyDiscoverable })
-if ($bannerOffers.Count -ne 1) { throw "Expected the published demo CLAIMABLE offer 'DEMO BANNER 15'; found $($bannerOffers.Count). Start the current backend with the demo profile." }
+$bannerOffers = @($allPromotions | Where-Object { $_.name -eq 'Pair Deal 15%' -and $_.status -eq 'PUBLISHED' -and $_.acquisitionMode -eq 'CODE' -and $_.normalizedCode -eq 'BANNER15' -and $_.publiclyDiscoverable })
+if ($bannerOffers.Count -ne 1) { throw "Expected the published demo CODE offer 'Pair Deal 15%'; found $($bannerOffers.Count). Start the current backend with the demo profile." }
 $bannerOffer = $bannerOffers[0]
 
 $sections = @(

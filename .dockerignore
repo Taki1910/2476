@@ -9,3 +9,8 @@ frontend-review-package
 frontend-review-package-compact
 QLCHGiay
 artifacts
+.pnpm-store
+.superpowers
+.agent
+.codex
+backend/org

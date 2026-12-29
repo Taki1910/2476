@@ -26,4 +26,8 @@ public abstract class ApiProblemException extends RuntimeException {
     public String logMessage() {
         return null;
     }
+
+    public Long retryAfterSeconds() {
+        return null;
+    }
 }

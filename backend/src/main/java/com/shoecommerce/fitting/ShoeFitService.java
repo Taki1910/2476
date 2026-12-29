@@ -1,5 +1,6 @@
 package com.shoecommerce.fitting;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
@@ -7,6 +8,7 @@ import java.util.concurrent.Semaphore;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import com.shoecommerce.platform.api.InvalidRequestException;
 import com.shoecommerce.platform.api.ResourceNotFoundException;
 
 @Service
@@ -23,13 +25,28 @@ public final class ShoeFitService {
         this.engine = engine;
     }
 
+    @FunctionalInterface
+    public interface ImageBytesSupplier {
+        byte[] read() throws IOException;
+    }
+
     public FitResult analyze(UUID productId, String selectedColor, byte[] imageBytes) {
+        return analyze(productId, selectedColor, () -> imageBytes);
+    }
+
+    public FitResult analyze(UUID productId, String selectedColor, ImageBytesSupplier imageBytes) {
         if (!exists(productId)) throw new ResourceNotFoundException("STOREFRONT_PRODUCT_NOT_FOUND", "Product not found.");
         FitRecommendationEngine.Profile profile = profile(productId);
         if (profile == null || profile.ranges().isEmpty()) return FitResult.unsupported();
         if (!PROCESSING_SLOTS.tryAcquire()) throw new FitCapacityException();
         try {
-            FitImageAnalyzer.Analysis image = analyzer.analyze(imageBytes);
+            byte[] bytes;
+            try {
+                bytes = imageBytes.read();
+            } catch (IOException exception) {
+                throw new InvalidRequestException("FIT_IMAGE_INVALID", "The image could not be read.");
+            }
+            FitImageAnalyzer.Analysis image = analyzer.analyze(bytes);
             if (!image.successful()) return FitResult.retake(image.retakeReason().name());
             FitRecommendationEngine.Recommendation recommendation;
             try {
@@ -143,6 +160,11 @@ public final class ShoeFitService {
         @Override
         public String code() {
             return "FIT_ANALYSIS_BUSY";
+        }
+
+        @Override
+        public Long retryAfterSeconds() {
+            return 5L;
         }
     }
 }

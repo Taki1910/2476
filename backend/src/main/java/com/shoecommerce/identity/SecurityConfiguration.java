@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Duration;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -43,6 +44,13 @@ public class SecurityConfiguration {
     }
 
     @Bean
+    FilterRegistrationBean<CurrentAuthorityFilter> currentAuthorityFilterRegistration(CurrentAuthorityFilter filter) {
+        FilterRegistrationBean<CurrentAuthorityFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             CurrentAuthorityFilter currentAuthorityFilter,
@@ -67,8 +75,8 @@ public class SecurityConfiguration {
                                 "/api/v1/storefront/homepage", "/api/v1/reference/provinces", "/api/v1/reference/provinces/*/districts",
                                 "/api/v1/reference/provinces/*/districts/*/wards").permitAll()
                         .requestMatchers("/api/v1/auth/me", "/api/v1/auth/logout").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/storefront/products/*/fit-analysis").permitAll()
-                        .requestMatchers(ShippingEstimateRateLimitFilter.REQUEST, StylingRequestRateLimitFilter.REQUEST).permitAll()
+                        .requestMatchers(ShippingEstimateRateLimitFilter.REQUEST, StylingRequestRateLimitFilter.REQUEST,
+                                FitAnalysisRateLimitFilter.REQUEST).permitAll()
                         .anyRequest().authenticated())
                 .formLogin(form -> form
                         .loginProcessingUrl("/api/v1/auth/login")
@@ -108,7 +116,8 @@ public class SecurityConfiguration {
                 .addFilterAfter(currentAuthorityFilter, SecurityContextHolderFilter.class)
                 .addFilterBefore(new RegistrationRateLimitFilter(clock, errorWriter), CsrfFilter.class)
                 .addFilterBefore(new ShippingEstimateRateLimitFilter(clock, errorWriter), CsrfFilter.class)
-                .addFilterBefore(new StylingRequestRateLimitFilter(clock, errorWriter), CsrfFilter.class)
+                .addFilterAfter(new StylingRequestRateLimitFilter(clock, errorWriter), CsrfFilter.class)
+                .addFilterAfter(new FitAnalysisRateLimitFilter(clock, errorWriter), CsrfFilter.class)
                 .addFilterBefore(new LoginRateLimitFilter(loginRateLimiter, errorWriter), UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

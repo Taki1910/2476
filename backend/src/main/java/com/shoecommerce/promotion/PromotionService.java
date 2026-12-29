@@ -11,9 +11,11 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.shoecommerce.audit.AuditWriter;
@@ -22,6 +24,7 @@ import com.shoecommerce.identity.PermissionCode;
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.platform.api.BusinessConflictException;
 import com.shoecommerce.platform.api.InvalidRequestException;
+import com.shoecommerce.platform.api.ResourceNotFoundException;
 
 @Service
 public class PromotionService {
@@ -250,11 +253,13 @@ public class PromotionService {
             WHERE public_id=? AND status='DRAFT'
           """,d.name().trim(),d.layer(),d.effectType(),d.percentageValue(),d.fixedAmount(),d.minimumSpendAmount(),d.buyQuantity(),
             d.globalUsageLimit(),d.perCustomerUsageLimit(),d.priority(),utc(d.validFrom()),utc(d.validTo()),
-            d.customerSummary(),d.customerTerms(),id);
+            trim(d.customerSummary()),trim(d.customerTerms()),id);
         if (updated != 1) {
             throw new BusinessConflictException("PROMOTION_REVISION_NOT_DRAFT", "Only draft promotion revisions can be edited.");
         }
-        replaceScopes(id,d.productIds()); return rule(id);
+        replaceScopes(id,d.productIds());
+        audit.append(actor,"PROMOTION_REVISION_EDITED","PROMOTION",id,null,null,Map.of("familyId",current.familyId(),"revision",current.revisionNumber()));
+        return rule(id);
     }
 
     @Transactional(isolation=Isolation.SERIALIZABLE)
@@ -267,7 +272,7 @@ public class PromotionService {
         if(!locked.contains(id))throw new IllegalArgumentException("Promotion not found");
         RuleView target=rule(id);if(!"DRAFT".equals(target.status()))throw new BusinessConflictException("PROMOTION_REVISION_NOT_DRAFT","Only a draft promotion revision can be published.");
         UUID current=jdbc.query("SELECT public_id FROM promotion WHERE family_public_id=? AND status='PUBLISHED'",rs->rs.next()?rs.getObject(1,UUID.class):null,target.familyId());
-        if(!Objects.equals(expectedPublishedRevisionId,current)&&expectedPublishedRevisionId!=null)throw new BusinessConflictException("PROMOTION_PUBLICATION_CONFLICT","The published revision changed. Refresh and try again.");
+        if(!Objects.equals(expectedPublishedRevisionId,current))throw new BusinessConflictException("PROMOTION_PUBLICATION_CONFLICT","The published revision changed. Refresh and try again.");
         Family authority=family(target.familyId());validateRule(target.draft());validateVoucher(target.draft(),authority);Instant now=clock.instant();
         if(current!=null)jdbc.update("UPDATE promotion SET status='RETIRED',retired_at=? WHERE public_id=? AND status='PUBLISHED'",utc(now),current);
         if(jdbc.update("UPDATE promotion SET status='PUBLISHED',published_at=? WHERE public_id=? AND status='DRAFT'",utc(now),id)!=1)throw new BusinessConflictException("PROMOTION_PUBLICATION_CONFLICT","The promotion revision changed. Refresh and try again.");
@@ -295,6 +300,7 @@ public class PromotionService {
         return calculate(lines,shippingFee,at,customer,delivery,candidates,resolve(selection,customer,at,lock),lock);
     }
 
+    @Transactional(propagation=Propagation.MANDATORY)
     public Evaluation revalidate(List<Line> lines,long shippingFee,Instant at,List<Adjustment> accepted,UUID customer,boolean delivery) {
         Adjustment voucher=accepted.stream().filter(a->!"AUTOMATIC".equals(a.acquisitionMode())).findFirst().orElse(null);
         Set<UUID> automatic=accepted.stream().filter(a->"AUTOMATIC".equals(a.acquisitionMode())).map(Adjustment::revisionId).collect(Collectors.toSet());
@@ -558,6 +564,7 @@ public class PromotionService {
         signature.addAll(jdbc.query("SELECT promotion_revision_public_id,layer,variant_public_id,applied_amount FROM pricing_cart_quote_item_adjustment WHERE quote_public_id=?",(rs,row)->rs.getObject(1,UUID.class)+"|"+rs.getString(2)+"|"+rs.getObject(3,UUID.class)+"|"+rs.getLong(4),quoteId));
         return signature.stream().sorted().toList();
     }
+    @Transactional(propagation=Propagation.MANDATORY)
     public void storeOrder(UUID orderId,UUID customer,Instant holdUntil,Evaluation e,Map<UUID,UUID> itemIds){
         Map<UUID,UUID> parentIds=new HashMap<>();
         for(Adjustment a:e.adjustments()) if(!"ITEM".equals(a.layer())){insertAdjustment("commerce_order_adjustment","order_public_id",null,orderId,null,a);parentIds.put(a.revisionId(),a.adjustmentId());}
@@ -571,8 +578,11 @@ public class PromotionService {
         }
     }
     private static String allocationLayer(Adjustment parent){return "VOUCHER_SELECTED".equals(parent.layer())?"VOUCHER_ALLOCATION":"ORDER_ALLOCATION";}
+    @Transactional(propagation=Propagation.MANDATORY)
     public void lockUsage(UUID orderId){jdbc.queryForList("SELECT id FROM promotion_redemption WITH (UPDLOCK,HOLDLOCK) WHERE order_public_id=?",Long.class,orderId);}
+    @Transactional(propagation=Propagation.MANDATORY)
     public void redeem(UUID orderId,Instant at){jdbc.update("UPDATE promotion_redemption SET status='REDEEMED',redeemed_at=? WHERE order_public_id=? AND status='RESERVED'",utc(at),orderId);}
+    @Transactional(propagation=Propagation.MANDATORY)
     public void release(UUID orderId,Instant at){jdbc.update("UPDATE promotion_redemption SET status='RELEASED',released_at=? WHERE order_public_id=? AND status='RESERVED'",utc(at),orderId);}
 
     private void insertAdjustment(String table,String ownerColumn,String variantColumn,UUID owner,UUID variant,Adjustment a){
@@ -621,8 +631,21 @@ public class PromotionService {
         if(terms==null||terms.isBlank())throw new InvalidRequestException("PROMOTION_CUSTOMER_TERMS_REQUIRED","Customer terms are required.");
         if(terms.length()>1000)throw new InvalidRequestException("PROMOTION_CUSTOMER_TERMS_INVALID","Customer terms must be 1000 characters or fewer.");
     }
-    private Family lockFamily(UUID id){jdbc.queryForObject("SELECT public_id FROM promotion_family WITH (UPDLOCK,HOLDLOCK) WHERE public_id=?",UUID.class,id);return family(id);}
-    private Family family(UUID id){return jdbc.queryForObject("SELECT acquisition_mode,normalized_code,is_publicly_discoverable FROM promotion_family WHERE public_id=?",(rs,row)->new Family(rs.getString(1),rs.getString(2),rs.getBoolean(3)),id);}
+    private Family lockFamily(UUID id){
+        try {
+            jdbc.queryForObject("SELECT public_id FROM promotion_family WITH (UPDLOCK,HOLDLOCK) WHERE public_id=?",UUID.class,id);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new ResourceNotFoundException("PROMOTION_FAMILY_NOT_FOUND","Promotion family not found.");
+        }
+        return family(id);
+    }
+    private Family family(UUID id){
+        try {
+            return jdbc.queryForObject("SELECT acquisition_mode,normalized_code,is_publicly_discoverable FROM promotion_family WHERE public_id=?",(rs,row)->new Family(rs.getString(1),rs.getString(2),rs.getBoolean(3)),id);
+        } catch (EmptyResultDataAccessException missing) {
+            throw new ResourceNotFoundException("PROMOTION_FAMILY_NOT_FOUND","Promotion family not found.");
+        }
+    }
     static String normalizeCode(String value){if(value==null)throw new InvalidRequestException("PROMOTION_CODE_INVALID","Promotion code is required.");String normalized=Normalizer.normalize(value,Normalizer.Form.NFKC).trim().toUpperCase(Locale.ROOT);if(!normalized.matches("[A-Z0-9][A-Z0-9_-]{2,31}"))throw new InvalidRequestException("PROMOTION_CODE_INVALID","Promotion code must contain 3 to 32 letters, numbers, underscores, or hyphens.");return normalized;}
     static void validateAcquisitionPolicy(String mode,boolean discoverable,Long perCustomerLimit){
         if("CLAIMABLE".equals(mode)&&!discoverable)throw new InvalidRequestException("PROMOTION_CLAIMABLE_MUST_BE_PUBLIC","Claimable promotions must be publicly discoverable.");

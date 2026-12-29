@@ -123,7 +123,8 @@ public class ProductPresentationService {
     @Transactional(isolation = Isolation.SERIALIZABLE)
     public RevisionView publish(SessionPrincipal actor, UUID productId, PublishDraft command) {
         authorization.requirePermission(actor, PermissionCode.STOREFRONT_MANAGE);
-        if (command == null || command.expectedDraftRevisionId() == null) {
+        if (command == null || command.expectedDraftRevisionId() == null
+                || command.expectedEntityVersion() == null || command.expectedEntityVersion() < 0) {
             throw invalid("PRODUCT_PRESENTATION_PUBLISH_VERSION_REQUIRED",
                     "Draft revision and version are required.");
         }
@@ -289,7 +290,7 @@ public class ProductPresentationService {
     public record ManagementState(UUID productId, RevisionView draft, RevisionView published) { }
     public record SaveDraft(UUID expectedDraftRevisionId, Long expectedEntityVersion,
             String summaryVi, String summaryEn) { }
-    public record PublishDraft(UUID expectedDraftRevisionId, long expectedEntityVersion,
+    public record PublishDraft(UUID expectedDraftRevisionId, Long expectedEntityVersion,
             UUID expectedPublishedRevisionId) { }
     public record ProductReference(UUID id, String name, String category, String collection) { }
     private record StoredRevision(long id, UUID publicId, int revisionNumber, String status, long entityVersion,

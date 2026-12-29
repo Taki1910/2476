@@ -199,4 +199,21 @@ class ApiExceptionHandlerTest {
         assertThat(exception.fieldErrors()).isUnmodifiable();
     }
 
+    @Test
+    void emitsRetryAfterHeaderWhenApiProblemSpecifiesIt() {
+        var problemException = new ApiProblemException("Busy.") {
+            @Override public HttpStatus status() { return HttpStatus.TOO_MANY_REQUESTS; }
+            @Override public String code() { return "FIT_ANALYSIS_BUSY"; }
+            @Override public Long retryAfterSeconds() { return 5L; }
+        };
+        var response = new ApiExceptionHandler().handleApiProblem(
+                problemException,
+                new ServletWebRequest(new MockHttpServletRequest()));
+
+        ProblemDetail problem = (ProblemDetail) response.getBody();
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("5");
+        assertThat(problem.getProperties()).containsEntry("code", "FIT_ANALYSIS_BUSY");
+    }
+
 }

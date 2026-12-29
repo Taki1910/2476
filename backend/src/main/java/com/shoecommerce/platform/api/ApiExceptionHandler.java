@@ -59,7 +59,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(exception.status(), exception.publicDetail());
         problem.setProperty("code", exception.code());
-        return createResponseEntity(problem, new HttpHeaders(), exception.status(), request);
+        HttpHeaders headers = new HttpHeaders();
+        if (exception.retryAfterSeconds() != null) {
+            headers.set(HttpHeaders.RETRY_AFTER, Long.toString(exception.retryAfterSeconds()));
+        }
+        return createResponseEntity(problem, headers, exception.status(), request);
     }
 
     @Override

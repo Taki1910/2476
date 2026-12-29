@@ -11,8 +11,6 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-import com.shoecommerce.platform.api.InvalidRequestException;
-
 @RestController
 @RequestMapping("/api/v1/storefront/products")
 public final class ShoeFitController {
@@ -24,10 +22,8 @@ public final class ShoeFitController {
     ShoeFitService.FitResult analyze(@PathVariable UUID productId,
             @RequestPart("image") MultipartFile image,
             @RequestParam(required = false) String selectedColor) {
-        try {
-            return service.analyze(productId, selectedColor == null || selectedColor.isBlank() ? null : selectedColor.trim(), image.getBytes());
-        } catch (java.io.IOException exception) {
-            throw new InvalidRequestException("FIT_IMAGE_INVALID", "The image could not be read.");
-        }
+        return service.analyze(productId,
+                selectedColor == null || selectedColor.isBlank() ? null : selectedColor.trim(),
+                image::getBytes);
     }
 }
