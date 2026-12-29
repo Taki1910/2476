@@ -4,12 +4,21 @@ Historical entries from October through 2026-12-13 (180 KB) are preserved verbat
 
 ## Project position (2026-12-29)
 
-- **Branch:** `chore/tech-debt-p2` (fast-forward merged into `main` at end of P2 remediation; not pushed to remote).
+- **Branch:** `verify/req-ux-003` (fast-forward merged into `main` and pushed to `origin/main` to trigger GitHub Actions CI).
 - **Schema:** SQL Server, Flyway **V1–V61** continuous.
 - **Historical certified snapshot:** [docs/FINAL_FREEZE.md](../docs/FINAL_FREEZE.md) (V1–V33, HEAD `2302354`). Remains immutable historical evidence.
 - **Current verified baseline:** [docs/CURRENT_BASELINE.md](../docs/CURRENT_BASELINE.md) (V1–V61, 2026-12-29).
 
-## Latest completed task — P2 Technical Debt Remediation & Asset Optimization (2026-12-29)
+## Latest completed task — REQ-UX-003 Browser Acceptance Closure (2026-12-29)
+
+- **Report:** [docs/UX_UPGRADE_VERIFICATION_20261229.md](../docs/UX_UPGRADE_VERIFICATION_20261229.md); screenshots archived under gitignored `artifacts/ux-003-20261229/`.
+- **Phase A (`/test-browser/ux05/` harness):** PASS at `1440×900` and `390×844` — prepared `DELIVERY`/`PICKUP` 4-timestamp timelines, zero sticky-header occlusion (`198.59px` desktop / `165.0px` mobile gap), delayed `A→B` race safety, `403` + `Tab`/`Enter` keyboard retry recovery, `404` cleanup.
+- **Phase B (live V1–V61 demo stack, customer flows & Wave 5 Notifications):** PASS — 100% WebP (`-640.webp` / `-1200.webp`, 0 PNGs, 0 image 404s), `UX01`–`UX06`, `320/390/768/1440px` responsive matrix + `200%` zoom CSS equivalents (0 overflow), demo PICKUP order `SC-18475A93` + VNPAY demo confirmation + Notifications inbox unread badge `2 -> 1`.
+- **Phase C (`UX07` staff roles):** PASS across `operations.demo` (`/operations/fulfillments`, `/operations/inventory/transfers`), `cashier.demo` (`/operations/pos`), and `manager.demo` (`/operations/reports`, `/operations/storefront` all WebP thumbnails).
+- **Mobile CSS fixes (`97156bf`, `e516838`):** Fixed `Remove from comparison` mid-word wrap and kept strikethrough `.price-original` on one unbroken line on `390×844` mobile; both re-verified in browser + `vue-tsc -b` + Vitest **40/40 files, 504/504 PASS** + `vite build` exit 0.
+- Disposable DB `shoe_commerce_ux003_demo_20261229` and temporary SQL login dropped cleanly (`Remaining DB=0 Login=0`). `frontend/test-browser/ux05/` preserved untouched.
+
+## Previously completed — P2 Technical Debt Remediation & Asset Optimization (2026-12-29)
 
 - **WebP product assets (`ee15007`):** Removed 16 raw product PNGs (~29.37 MB); `frontend/public/` reduced from **31.29 MB (58 files)** to **1.92 MB (42 files)**. `product-media.ts` serves `-640.webp`/`-1200.webp` canonically with legacy `.png` fallback; `DemoDataBootstrap` and `StorefrontMerchandisingService` updated to `-1200.webp`.
 - **Platform decoupling, deprecated API retirement & validation (`d8b1be8`, `c1ca72b`):**
@@ -49,6 +58,5 @@ Disposable DBs `shoe_commerce_p2_verify_20261229` and `shoe_commerce_p2_verify_v
 
 - `REQ-PAY-003` (planned): live VNPAY sandbox certification (requires merchant credentials and public HTTPS IPN).
 - `REQ-AI-003` (planned): optional live OpenAI provider smoke (`OPENAI_API_KEY` absent).
-- `REQ-UX-003` (in_progress): remaining visual/browser acceptance items (`frontend/test-browser/ux05/` retained).
 - `REQ-SEC-004` (planned): optional forgot-password / hashed reset-token lifecycle (awaits email/SMS channel).
 - `REQ-FUL-003` / `REQ-INV-002` (in_progress): Online VNPAY returns/exchanges implemented locally; external VNPAY sandbox certification pending and online cash returns deferred.

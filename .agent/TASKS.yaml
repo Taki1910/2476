@@ -1,4 +1,22 @@
 tasks:
+  UX-003-ACCEPTANCE-20261229:
+    parent_task: null
+    role: ux_003_browser_acceptance_closure
+    owner: /root
+    agent_lifecycle: COMPLETE
+    status: DONE
+    requirement_ids: [REQ-UX-003]
+    depends_on: [TECH-DEBT-P2-20261229]
+    blockers: []
+    next_action: null
+    verification:
+      commits: "97156bf (mobile comparison remove wrap), e516838 (comparison strikethrough price nowrap), docs closure commit"
+      phase_a_ux05_harness: "PASS at 1440x900 and 390x844 (no sticky-header occlusion, A->B race, 403/404 keyboard retry)"
+      phase_b_customer_live: "PASS (100% WebP 0 404s, UX01-UX06, 320/390/768/1440px + 200% zoom equivalents, SC-18475A93 demo payment + Notifications 2->1)"
+      phase_c_staff_live: "PASS (operations.demo, cashier.demo, manager.demo; 0 overflow, 0 console errors)"
+      frontend_post_fix: "40/40 files, 504/504 PASS, vue-tsc -b and vite build PASS"
+      evidence: "docs/UX_UPGRADE_VERIFICATION_20261229.md; artifacts/ux-003-20261229/"
+      cleanup: "shoe_commerce_ux003_demo_20261229 DB and login dropped (Remaining DB=0 Login=0)"
   TECH-DEBT-P2-20261229:
     parent_task: null
     role: p2_tech_debt_remediation_and_asset_optimization
@@ -51,10 +69,11 @@ tasks:
     parent_task: UX-UPGRADE-PLAN-20261013
     role: ux_implementation_and_verification
     owner: /root
-    status: IN_PROGRESS
+    agent_lifecycle: COMPLETE
+    status: DONE
     requirement_ids: [REQ-UX-003]
-    blockers: [UX05_BROWSER_TOOL_UNAVAILABLE]
-    next_action: "UX05 remains PENDING_TOOL_RETRY for browser/visual acceptance. UX01 cache revalidation is implemented with reported technical PASS; do not reimplement. No eligible new implementation task selected; await a separate decision or browser-tool recovery."
+    blockers: []
+    next_action: "Closed by UX-003-ACCEPTANCE-20261229 (docs/UX_UPGRADE_VERIFICATION_20261229.md)."
     verification:
       frontend: "366/366 PASS across32 files; fresh2026-10-20 run, including95 cart-flow and3 harness transport tests"
       build_typecheck: PASS

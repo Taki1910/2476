@@ -54,7 +54,7 @@ implementation/evidence; `Completed` rows require evidence.
 | REQ-UX-001 | Frontend UX | Completed | Responsive accessible VI/EN surfaces; post-freeze Operations menu and locale-reactive cart toast | Frontend 330/330; typecheck/build; desktop and 390px browser | Frontend Architecture; readiness/freeze evidence; `AUTONOMOUS-UX-20261013` task |
 | REQ-UX-002 | Frontend UX | Cancelled | Dark theme | Decision audit | Intentionally light-only; readiness/freeze evidence |
 
-| REQ-UX-003 | Frontend UX | In progress | UX01 cache revalidation and UX05 stale refresh correction implemented; technical PASS reported for UX01, UX05 366/366 technical PASS | Current UX01 source/mounted regressions present; UX05 isolated Edge behavior PASS. UX01 visual and UX05 final no-clipping/browser/real-stack acceptance PENDING; latest UX05 tool retry ENVIRONMENT_BLOCKED. No completed/release acceptance promotion. | DEC-0013; `frontend/src/components/ProductComparison.vue`; `frontend/src/product-comparison.test.ts`; docs/UX_UPGRADE_VERIFICATION_20261015.md |
+| REQ-UX-003 | Frontend UX | Completed | UX01–UX07 shopping & staff surfaces plus mobile comparison wrap/price CSS polish (`97156bf`, `e516838`) | Fresh real-browser acceptance on `/test-browser/ux05/` (1440/390) + live V1–V61 demo stack (WebP, UX01–UX07, Wave 5 Notifications, 320/390/768/1440px, 200% zoom equivalents); post-fix frontend 40/40 files, 504/504 PASS, typecheck/build PASS | `docs/UX_UPGRADE_VERIFICATION_20261229.md`; `artifacts/ux-003-20261229/`; `frontend/test-browser/ux05/` |
 
 ### 2026-10-20 incremental milestone evidence (no new registry IDs)
 

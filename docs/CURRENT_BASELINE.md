@@ -2,7 +2,7 @@
 
 ## Working checkout verified on 2026-12-29
 
-- Branch `chore/tech-debt-p2` (fast-forward merged into `main` after P2 verification; not pushed to remote).
+- Branch `verify/req-ux-003` (fast-forward merged into `main` and pushed to `origin/main` after `REQ-UX-003` browser acceptance closure).
 - SQL Server Flyway migrations run continuously from **V1 through V61**:
   - V34–V36: inventory receiving, manual VNPAY QueryDr reconciliation, and multi-line inventory transfers.
   - V37–V39: storefront media, operations read indexes, and void provider-outcome persistence.
@@ -19,6 +19,7 @@
   - Backend unit: `mvnw clean test` — **207/207 PASS**, 0 compiler deprecation/unchecked warnings, 0 Mockito JDK 25 dynamic-agent warnings.
   - Backend SQL Server acceptance (fresh disposable V1–V61 DBs, `-Pacceptance -Duser.timezone=UTC`): **156/156 PASS** across 10 IT suites — `VerticalSlice1ExternalIT` (4/4), `VerticalSlice2CustomerCatalogExternalIT` (14/14), `DemoDataBootstrapExternalIT` (3/3), `NotificationExternalIT` (3/3), `VerticalSlice3CheckoutExternalIT` (40/40 after `c1ca72b`), `VerticalSlice5ExternalIT` (9/9), `VnPayOnlineCashExternalIT` (7/7), `VnPayPaymentExternalIT` (26/26), `VnPayReturnAndExchangeExternalIT` (27/27), `VnPayVoidAndReversalExternalIT` (23/23); **0 `HV000271`**, Flyway `61/61`.
   - Frontend: `vue-tsc -b` PASS, Vitest **40/40 files / 504/504 PASS** (0 Vue Router warnings), `vite build` PASS.
+  - Real-browser acceptance (`REQ-UX-003`, [UX_UPGRADE_VERIFICATION_20261229.md](UX_UPGRADE_VERIFICATION_20261229.md)): **PASS** on `/test-browser/ux05/` and live V1–V61 demo stack (UX01–UX07, WebP 0 404s, Wave 5 Notifications inbox, `320/390/768/1440px` + 200% zoom equivalents); mobile comparison CSS polish applied (`97156bf`, `e516838`).
   - CI workflow: `.github/workflows/ci.yml` runs backend unit tests and frontend typecheck/test/build.
 
 ## Historical certified baseline
@@ -31,7 +32,6 @@ P5B is optional. When disabled or unconfigured, deterministic P5A merchandising,
 
 - `REQ-PAY-003`: external VNPAY sandbox certification (requires merchant credentials and public HTTPS IPN).
 - `REQ-AI-003`: optional live OpenAI provider smoke (`OPENAI_API_KEY` absent).
-- `REQ-UX-003`: remaining browser/visual acceptance gates.
 - `REQ-SEC-004`: optional forgot-password / hashed reset-token lifecycle (awaits external email/SMS channel).
 
 Architecture map: [ADR/README.md](ADR/README.md). Demo runbook: [DEMO.md](DEMO.md).
