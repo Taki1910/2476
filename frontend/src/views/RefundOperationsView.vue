@@ -51,6 +51,12 @@ function findOrder() {
   else void router.push({ name: 'refund-operations', query: { order: id } })
 }
 
+function closeDialog() {
+  dialog.value?.close()
+  chosen.value = undefined
+  dialogError.value = ''
+}
+
 function ask(item: RefundWork, action: 'refund' | 'retry-refund') {
   chosen.value = { item, action }
   dialogError.value = ''
@@ -128,14 +134,14 @@ watch(orderId, id => {
       <ReversalReviewPanel v-if="orderId && hasPermission('PAYMENT_RECONCILE')" :key="orderId" :order-id="orderId" @changed="load" />
     </template>
 
-    <dialog ref="dialog" class="terminal-dialog" aria-labelledby="refund-execution-title" aria-describedby="refund-execution-description">
+    <dialog ref="dialog" class="terminal-dialog" aria-labelledby="refund-execution-title" aria-describedby="refund-execution-description" @cancel="closeDialog">
       <form v-if="chosen" @submit.prevent="execute">
         <h2 id="refund-execution-title">{{ t(chosen.action === 'refund' ? 'Send VNPAY refund' : 'Retry VNPAY refund') }}</h2>
         <p id="refund-execution-description">{{ t('This submits an authoritative VNPAY refund request for this approved return.') }}</p>
         <p><strong>SC-{{ orderId.slice(0, 8).toUpperCase() }}</strong> · {{ t('Return') }} {{ chosen.item.returnId.slice(0, 8).toUpperCase() }} · <strong>{{ formatVnd(chosen.item.approvedRefundAmount) }}</strong></p>
         <p v-if="dialogError" class="form-error" role="alert">{{ messageLabel(dialogError) }}</p>
         <div class="refund-actions">
-          <button type="button" class="text-button" :disabled="busy" @click="dialog?.close()">{{ t('Back to requests') }}</button>
+          <button type="button" class="text-button" :disabled="busy" @click="closeDialog">{{ t('Back to requests') }}</button>
           <button class="primary-button" :disabled="busy">{{ t('Confirm') }}</button>
         </div>
       </form>

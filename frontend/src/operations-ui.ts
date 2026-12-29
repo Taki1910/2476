@@ -662,4 +662,9 @@ registerTranslations({
   'STAFF_MANAGE_SCOPED': 'Quản lý nhân viên theo chi nhánh',
   'IDENTITY_MANAGE': 'Quản trị tài khoản',
   'Grant': 'Cấp quyền',
+  'Discard transfer quantities?': 'Bỏ số lượng điều chuyển đã nhập?',
+  'Switching source location discards entered transfer quantities.': 'Đổi địa điểm xuất sẽ bỏ các số lượng điều chuyển đã nhập.',
+  'You have unsaved transfer quantities. Leaving now discards them.': 'Bạn có số lượng điều chuyển chưa lưu. Rời trang lúc này sẽ bỏ các số liệu này.',
+  'Discard and switch': 'Bỏ và đổi địa điểm',
+  'Discard changes': 'Bỏ thay đổi',
 })

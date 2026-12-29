@@ -13,6 +13,7 @@ import StorefrontSectionPreview from '../components/StorefrontSectionPreview.vue
 import { formatDateTime, formatVnd } from '../format'
 import { t } from '../i18n'
 import { productListingImage } from '../product-media'
+import { consumeSignOutBypass, registerUnsavedGuard } from '../unsaved-guard'
 import {
   CTA_KINDS, MEDIA_OPTIONS, SECTION_TYPES, addProduct, addSection, applyAssistantCopy, applyCandidateToDraft, canPublish,
   candidateQueryForIntent, draftFingerprint, fromRevision, moveProduct, moveSection, removeProduct, removeSection, toSectionInput,
@@ -104,7 +105,7 @@ function assistantProblemCopy(reason: unknown) {
 }
 
 async function load() {
-  operation.value = 'load'; error.value = ''; success.value = ''; conflict.value = false
+  operation.value = 'load'; error.value = ''; success.value = ''; conflict.value = false; lastRemovedSection.value = null
   try {
     const [state, catalog, offers, availability] = await Promise.all([
       operationsApi.storefrontManagement(), api.products(), loadAllPromotions(),
@@ -314,7 +315,7 @@ function collectionContains(productId: string) {
 async function clonePublished() {
   const published = management.value?.published
   if (operation.value || management.value?.draft || !published) return
-  operation.value = 'clone'; error.value = ''; success.value = ''; conflict.value = false
+  operation.value = 'clone'; error.value = ''; success.value = ''; conflict.value = false; lastRemovedSection.value = null
   try {
     const draft = await operationsApi.cloneStorefrontPublished({ expectedPublishedRevisionId: published.revisionId })
     management.value = { draft, published }
@@ -336,7 +337,7 @@ async function save() {
   if (operation.value) return
   const validation = validateDraft(sections.value)
   if (validation) { error.value = t(validation.key, validation.position ? { position: validation.position } : {}); success.value = ''; return }
-  operation.value = 'save'; error.value = ''; success.value = ''; conflict.value = false
+  operation.value = 'save'; error.value = ''; success.value = ''; conflict.value = false; lastRemovedSection.value = null
   try {
     const draft = await operationsApi.saveStorefrontDraft({
       expectedDraftRevisionId: management.value?.draft?.revisionId ?? null,
@@ -379,11 +380,11 @@ async function confirmAction() {
     if (resolveLeave) { resolveLeave(true); resolveLeave = undefined }
     return
   }
-  if (action === 'reload') { await load(); return }
+  if (action === 'reload') { lastRemovedSection.value = null; await load(); return }
   if (action !== 'publish') return
   const draft = management.value?.draft
   if (!draft) { error.value = t('Save a valid draft before publishing.'); return }
-  operation.value = 'publish'; error.value = ''; success.value = ''; conflict.value = false
+  operation.value = 'publish'; error.value = ''; success.value = ''; conflict.value = false; lastRemovedSection.value = null
   try {
     const published = await operationsApi.publishStorefrontDraft({
       expectedDraftRevisionId: draft!.revisionId,
@@ -414,7 +415,7 @@ function closeDialog() {
   }
 }
 
-onBeforeRouteLeave(async () => {
+async function confirmLeave() {
   if (!dirty.value) return true
   return await new Promise<boolean>(async resolve => {
     resolveLeave = resolve
@@ -422,7 +423,14 @@ onBeforeRouteLeave(async () => {
     await nextTick()
     confirmDialog.value?.showModal()
   })
+}
+
+onBeforeRouteLeave(async () => {
+  if (consumeSignOutBypass()) return true
+  return await confirmLeave()
 })
+
+let unregisterGuard: (() => void) | undefined
 
 function beforeUnload(event: BeforeUnloadEvent) {
   if (!dirty.value) return
@@ -430,8 +438,15 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = ''
 }
 
-onMounted(() => { window.addEventListener('beforeunload', beforeUnload); void load() })
-onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+onMounted(() => {
+  unregisterGuard = registerUnsavedGuard(confirmLeave)
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('beforeunload', beforeUnload)
+  void load()
+})
+onBeforeUnmount(() => {
+  unregisterGuard?.()
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('beforeunload', beforeUnload)
+})
 </script>
 
 <template>

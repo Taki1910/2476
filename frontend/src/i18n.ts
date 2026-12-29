@@ -789,6 +789,8 @@ const vietnamese: Record<string, string> = {
   'Metro Motion': 'Bộ sưu tập Metro Motion',
   'Daily Essentials': 'Bộ sưu tập Daily Essentials',
   'After Hours': 'Bộ sưu tập After Hours',
+  'Show confirm password': 'Hiện xác nhận mật khẩu',
+  'Hide confirm password': 'Ẩn xác nhận mật khẩu',
 }
 
 function detect(): Locale {

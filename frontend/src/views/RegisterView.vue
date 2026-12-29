@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { errorCopy } from '../format'
@@ -9,6 +9,8 @@ import { loginDestination, safeReturnTo, signIn } from '../session'
 const route = useRoute()
 const router = useRouter()
 const form = reactive({ login: '', password: '', confirmation: '', busy: false, error: '' })
+const showPassword = ref(false)
+const showConfirmation = ref(false)
 
 async function submit() {
   form.error = ''
@@ -37,11 +39,17 @@ async function submit() {
       <input id="register-login" v-model="form.login" autocomplete="username" minlength="3" maxlength="254" pattern="[A-Za-z0-9._@+\-]{3,254}" required aria-describedby="register-hint" />
       <small id="register-hint">{{ t('3–254 characters: letters, numbers, . _ @ + −') }}</small>
       <label for="register-password">{{ t('Password') }}</label>
-      <input id="register-password" v-model="form.password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required aria-describedby="register-password-hint" />
+      <div class="password-field">
+        <input id="register-password" v-model="form.password" :type="showPassword ? 'text' : 'password'" autocomplete="new-password" minlength="12" maxlength="72" required :aria-describedby="form.error ? 'register-password-hint register-error' : 'register-password-hint'" />
+        <button type="button" class="password-toggle" :aria-pressed="showPassword" :aria-label="t(showPassword ? 'Hide password' : 'Show password')" @click="showPassword = !showPassword">{{ t(showPassword ? 'Hide' : 'Show') }}</button>
+      </div>
       <small id="register-password-hint">{{ t('At least 12 characters.') }}</small>
       <label for="register-confirmation">{{ t('Confirm password') }}</label>
-      <input id="register-confirmation" v-model="form.confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="72" required />
-      <p v-if="form.error" class="form-error" role="alert">{{ messageLabel(form.error) }}</p>
+      <div class="password-field">
+        <input id="register-confirmation" v-model="form.confirmation" :type="showConfirmation ? 'text' : 'password'" autocomplete="new-password" minlength="12" maxlength="72" required :aria-describedby="form.error ? 'register-error' : undefined" />
+        <button type="button" class="password-toggle" :aria-pressed="showConfirmation" :aria-label="t(showConfirmation ? 'Hide confirm password' : 'Show confirm password')" @click="showConfirmation = !showConfirmation">{{ t(showConfirmation ? 'Hide' : 'Show') }}</button>
+      </div>
+      <p v-if="form.error" id="register-error" class="form-error" role="alert">{{ messageLabel(form.error) }}</p>
       <button class="primary-button" type="submit" :disabled="form.busy">{{ t(form.busy ? 'Creating account…' : 'Create account') }}</button>
       <p class="auth-alternate">{{ t('Already have an account?') }} <RouterLink :to="{ path: '/login', query: { returnTo: safeReturnTo(route.query.returnTo) } }">{{ t('Sign in') }}</RouterLink></p>
     </form>

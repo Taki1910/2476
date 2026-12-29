@@ -10,6 +10,7 @@ import {
   canPublishProductPresentation, presentationSummary, type ProductPresentation,
   type ProductPresentationManagementState, type ProductPresentationRevision,
 } from '../product-presentation'
+import { consumeSignOutBypass, registerUnsavedGuard } from '../unsaved-guard'
 
 const route = useRoute()
 const products = ref<ProductPresentationReference[]>([])
@@ -196,7 +197,7 @@ async function confirmDialogAction() {
   }
 }
 
-onBeforeRouteLeave(async () => {
+async function confirmLeave() {
   if (!dirty.value) return true
   return await new Promise<boolean>(async resolve => {
     resolveLeave = resolve
@@ -204,7 +205,14 @@ onBeforeRouteLeave(async () => {
     await nextTick()
     confirmDialog.value?.showModal()
   })
+}
+
+onBeforeRouteLeave(async () => {
+  if (consumeSignOutBypass()) return true
+  return await confirmLeave()
 })
+
+let unregisterGuard: (() => void) | undefined
 
 function beforeUnload(event: BeforeUnloadEvent) {
   if (!dirty.value) return
@@ -212,8 +220,16 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = ''
 }
 
-onMounted(() => { window.addEventListener('beforeunload', beforeUnload); void load() })
-onBeforeUnmount(() => { ++loadVersion; window.removeEventListener('beforeunload', beforeUnload) })
+onMounted(() => {
+  unregisterGuard = registerUnsavedGuard(confirmLeave)
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('beforeunload', beforeUnload)
+  void load()
+})
+onBeforeUnmount(() => {
+  ++loadVersion
+  unregisterGuard?.()
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('beforeunload', beforeUnload)
+})
 </script>
 
 <template>

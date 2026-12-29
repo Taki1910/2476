@@ -15,6 +15,16 @@ import shippingSource from './views/ShippingRulesView.vue?raw'
 import promotionsSource from './views/PromotionsView.vue?raw'
 import posSource from './views/PosView.vue?raw'
 import reportsSource from './views/ReportsView.vue?raw'
+import appSource from './App.vue?raw'
+import unsavedGuardSource from './unsaved-guard.ts?raw'
+import offersSource from './views/OffersView.vue?raw'
+import vouchersSource from './views/VouchersView.vue?raw'
+import offerDetailSource from './views/OfferDetailView.vue?raw'
+import registerSource from './views/RegisterView.vue?raw'
+import returnRequestsSource from './components/ReturnRequestsPanel.vue?raw'
+import reversalReviewSource from './components/ReversalReviewPanel.vue?raw'
+import returnWorkQueueSource from './components/ReturnWorkQueue.vue?raw'
+import productComparisonSource from './components/ProductComparison.vue?raw'
 
 describe('operations and customer UI/UX hardening', () => {
   it('guards unsaved drafts on in-app route leave without window.confirm', () => {
@@ -77,5 +87,54 @@ describe('operations and customer UI/UX hardening', () => {
     expect(reportsSource).toContain('inclusiveEndDate')
     expect(reportsSource).toContain('exportCsv')
     expect(reportsSource).toContain('orderCode(entry.orderId)')
+  })
+
+  it('closes final draft-guard, dialog, pagination, load-more, and a11y gaps', () => {
+    expect(unsavedGuardSource).toContain('export function registerUnsavedGuard')
+    expect(unsavedGuardSource).toContain('export async function confirmBeforeSignOut')
+    expect(unsavedGuardSource).toContain('export function consumeSignOutBypass')
+    expect(appSource).toMatch(/confirmBeforeSignOut\(\)\)\) return[\s\S]*?signOut\(\)/)
+    expect(appSource).toContain("document.addEventListener('click', handleDocumentClick)")
+    expect(appSource).toContain("document.addEventListener('keydown', handleDocumentKeydown)")
+    expect(appSource).toContain("document.removeEventListener('click', handleDocumentClick)")
+    expect(appSource).toContain("document.removeEventListener('keydown', handleDocumentKeydown)")
+
+    for (const source of [storefrontSource, presentationsSource, transfersSource, promotionsSource]) {
+      expect(source).toContain('registerUnsavedGuard')
+      expect(source).toContain('consumeSignOutBypass')
+      expect(source).toContain('onBeforeRouteLeave')
+      expect(source).toContain('beforeunload')
+    }
+    expect(storefrontSource).toContain('lastRemovedSection.value = null')
+    expect(transfersSource).toContain('hasEnteredQuantities')
+    expect(transfersSource).toContain("'switch-source'")
+    expect(promotionsSource).toContain('promotion-discard-title')
+    expect(promotionsSource).toContain('editorDirty')
+
+    expect(offersSource).toContain('error && !offers.length')
+    expect(vouchersSource).toContain('error && !vouchers.length')
+    expect(offerDetailSource).toContain('clearTimeout(copyTimer)')
+    expect(offerDetailSource).toContain('aria-live="polite"')
+
+    expect(registerSource).toContain('showPassword')
+    expect(registerSource).toContain('showConfirmation')
+    expect(registerSource).toContain('Show confirm password')
+    expect(registerSource).toContain('register-error')
+
+    expect(returnRequestsSource).toContain('dialogError')
+    expect(returnRequestsSource).toContain('aria-describedby="return-action-description"')
+    expect(returnRequestsSource).toContain('@cancel="closeDialog"')
+    expect(returnRequestsSource).toContain('returnActionSummary')
+    expect(returnRequestsSource).toContain("t('Page {page}'")
+    expect(reversalReviewSource).toContain('dialogError')
+    expect(reversalReviewSource).toContain('aria-describedby="reversal-confirm-description"')
+    expect(reversalReviewSource).toContain('@cancel="closeDialog"')
+    expect(returnWorkQueueSource).toContain(':aria-busy="loading"')
+    expect(returnWorkQueueSource).toContain("t('Page {page}'")
+    expect(refundsSource).toContain('@cancel="closeDialog"')
+
+    expect(productComparisonSource).toContain('handleWindowKeydown')
+    expect(productComparisonSource).toContain('onBeforeUnmount')
+    expect(productComparisonSource).toContain('removeItem(id)')
   })
 })

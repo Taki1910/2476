@@ -9,6 +9,7 @@ import { cartCount, syncCartStorage } from './cart'
 import { canViewNotifications, unreadCount, watchNotificationCount } from './notifications'
 import { syncCheckoutStorage } from './checkout'
 import { canManageStorefront } from './merchandising'
+import { confirmBeforeSignOut } from './unsaved-guard'
 import ProductComparison from './components/ProductComparison.vue'
 
 const route = useRoute()
@@ -45,6 +46,7 @@ async function reloadSession() {
   if (destination) await router.replace(destination)
 }
 async function logout() {
+  if (!(await confirmBeforeSignOut())) return
   logoutBusy.value = true; logoutError.value = ''
   try {
     const destination = await signOut()
@@ -52,6 +54,17 @@ async function logout() {
   }
   catch (error) { logoutError.value = errorCopy(error) }
   finally { logoutBusy.value = false }
+}
+function handleDocumentClick(event: MouseEvent) {
+  const menu = operationsMenu.value
+  if (!menu?.open) return
+  if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false
+}
+function handleDocumentKeydown(event: KeyboardEvent) {
+  const menu = operationsMenu.value
+  if (event.key !== 'Escape' || !menu?.open) return
+  menu.open = false
+  menu.querySelector('summary')?.focus()
 }
 function endSession() {
   if (!session.account) return
@@ -62,6 +75,10 @@ onMounted(() => {
   window.addEventListener(SESSION_ENDED_EVENT, endSession)
   window.addEventListener('storage', syncCartStorage)
   window.addEventListener('storage', syncCheckoutStorage)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('click', handleDocumentClick)
+    document.addEventListener('keydown', handleDocumentKeydown)
+  }
   sessionChanges = new BroadcastChannel(SESSION_CHANGE_CHANNEL)
   sessionChanges.onmessage = event => { if (event.data?.source !== SESSION_CHANGE_SOURCE) reloadSession() }
 })
@@ -69,6 +86,10 @@ onBeforeUnmount(() => {
   window.removeEventListener(SESSION_ENDED_EVENT, endSession)
   window.removeEventListener('storage', syncCartStorage)
   window.removeEventListener('storage', syncCheckoutStorage)
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('click', handleDocumentClick)
+    document.removeEventListener('keydown', handleDocumentKeydown)
+  }
   sessionChanges?.close()
   clearTimeout(cartAcknowledgementTimer)
 })

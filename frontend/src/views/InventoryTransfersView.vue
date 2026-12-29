@@ -2,10 +2,12 @@
 import '../operations-ui'
 import { operationsApi } from '../operations-api'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { type CreateInventoryTransfer, type InventoryTransfer, type InventoryTransferOptions } from '../api'
 import { errorCopy, formatDateTime } from '../format'
 import { t } from '../i18n'
 import { submitRetryableCommand, type RetryableCommand } from '../retryable-command'
+import { consumeSignOutBypass, registerUnsavedGuard } from '../unsaved-guard'
 
 const options = ref<InventoryTransferOptions>({ locations: [], stock: [] })
 const transfers = ref<InventoryTransfer[]>([])
@@ -17,7 +19,9 @@ const loaded = ref(false)
 const stockQuery = ref('')
 const busy = ref('')
 const confirmDialog = ref<HTMLDialogElement>()
-const pendingTransfer = ref<{ transfer: InventoryTransfer; action: 'dispatch' | 'receive' }>()
+const pendingTransfer = ref<{ transfer?: InventoryTransfer; action: 'dispatch' | 'receive' | 'leave' | 'switch-source'; nextSourceId?: string }>()
+let resolveLeave: ((allow: boolean) => void) | undefined
+let unregisterGuard: (() => void) | undefined
 const error = ref('')
 const success = ref('')
 const createCommand = ref<RetryableCommand>()
@@ -28,6 +32,7 @@ let loadVersion = 0
 let disposed = false
 
 const sourceStock = computed(() => options.value.stock.filter(row => row.locationId === sourceLocationId.value))
+const hasEnteredQuantities = computed(() => Object.values(quantities.value).some(value => Number(value) > 0))
 const filteredSourceStock = computed(() => {
   const needle = stockQuery.value.trim().toLocaleLowerCase()
   return needle
@@ -116,16 +121,69 @@ async function requestTransferAction(transfer: InventoryTransfer, action: 'dispa
   await nextTick()
   confirmDialog.value?.showModal()
 }
+async function changeSourceLocation(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const nextSource = select.value
+  if (nextSource === sourceLocationId.value) return
+  if (hasEnteredQuantities.value) {
+    select.value = sourceLocationId.value
+    pendingTransfer.value = { action: 'switch-source', nextSourceId: nextSource }
+    await nextTick()
+    confirmDialog.value?.showModal()
+    return
+  }
+  sourceLocationId.value = nextSource
+  destinationLocationId.value = destinations.value[0]?.locationId ?? ''
+}
+
 function closeTransferDialog() {
+  const wasLeave = pendingTransfer.value?.action === 'leave'
   confirmDialog.value?.close()
   pendingTransfer.value = undefined
+  if (wasLeave && resolveLeave) {
+    resolveLeave(false)
+    resolveLeave = undefined
+  }
 }
+
 async function confirmTransferAction() {
   const pending = pendingTransfer.value
-  closeTransferDialog()
+  pendingTransfer.value = undefined
+  confirmDialog.value?.close()
   if (!pending) return
-  if (pending.action === 'dispatch') await dispatch(pending.transfer.transferId)
-  else await receive(pending.transfer.transferId)
+  if (pending.action === 'leave') {
+    if (resolveLeave) { resolveLeave(true); resolveLeave = undefined }
+    return
+  }
+  if (pending.action === 'switch-source' && pending.nextSourceId) {
+    sourceLocationId.value = pending.nextSourceId
+    quantities.value = {}
+    destinationLocationId.value = destinations.value[0]?.locationId ?? ''
+    return
+  }
+  if (pending.action === 'dispatch' && pending.transfer) await dispatch(pending.transfer.transferId)
+  else if (pending.action === 'receive' && pending.transfer) await receive(pending.transfer.transferId)
+}
+
+async function confirmLeave() {
+  if (!hasEnteredQuantities.value) return true
+  return await new Promise<boolean>(async resolve => {
+    resolveLeave = resolve
+    pendingTransfer.value = { action: 'leave' }
+    await nextTick()
+    confirmDialog.value?.showModal()
+  })
+}
+
+onBeforeRouteLeave(async () => {
+  if (consumeSignOutBypass()) return true
+  return await confirmLeave()
+})
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!hasEnteredQuantities.value) return
+  event.preventDefault()
+  event.returnValue = ''
 }
 
 async function dispatch(transferId: string) {
@@ -148,8 +206,17 @@ async function receive(transferId: string) {
   finally { busy.value = '' }
 }
 
-onMounted(load)
-onUnmounted(() => { disposed = true; loadVersion++ })
+onMounted(() => {
+  unregisterGuard = registerUnsavedGuard(confirmLeave)
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('beforeunload', beforeUnload)
+  void load()
+})
+onUnmounted(() => {
+  disposed = true
+  loadVersion++
+  unregisterGuard?.()
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('beforeunload', beforeUnload)
+})
 </script>
 
 <template>
@@ -162,7 +229,7 @@ onUnmounted(() => { disposed = true; loadVersion++ })
     <form v-if="loaded" class="catalog-create-form" @submit.prevent="create">
       <h2>{{ t('Create transfer draft') }}</h2>
       <div class="catalog-form-grid">
-        <label>{{ t('Source location') }}<select v-model="sourceLocationId" :disabled="loading || !!busy" @change="destinationLocationId = destinations[0]?.locationId ?? ''"><option v-for="location in options.locations" :key="location.locationId" :value="location.locationId">{{ location.branchCode }} · {{ location.locationCode }} — {{ location.locationName }}</option></select></label>
+        <label>{{ t('Source location') }}<select :value="sourceLocationId" :disabled="loading || !!busy" @change="changeSourceLocation"><option v-for="location in options.locations" :key="location.locationId" :value="location.locationId">{{ location.branchCode }} · {{ location.locationCode }} — {{ location.locationName }}</option></select></label>
         <label>{{ t('Destination location') }}<select v-model="destinationLocationId" :disabled="loading || !!busy"><option v-for="location in destinations" :key="location.locationId" :value="location.locationId">{{ location.branchCode }} · {{ location.locationCode }} — {{ location.locationName }}</option></select></label>
         <label>{{ t('Filter SKU or product') }}<input v-model.trim="stockQuery" type="search" maxlength="80" autocomplete="off" :placeholder="t('Search SKU or product')"></label>
       </div>
@@ -185,11 +252,12 @@ onUnmounted(() => { disposed = true; loadVersion++ })
 
     <dialog v-if="pendingTransfer" ref="confirmDialog" class="terminal-dialog" aria-labelledby="transfer-dialog-title" aria-describedby="transfer-dialog-description" @cancel="closeTransferDialog">
       <form method="dialog" @submit.prevent>
-        <h2 id="transfer-dialog-title">{{ t(pendingTransfer.action === 'dispatch' ? 'Confirm dispatch' : 'Confirm receipt') }}</h2>
-        <p id="transfer-dialog-description">{{ pendingTransfer.transfer.sourceLocationCode }} → {{ pendingTransfer.transfer.destinationLocationCode }} · {{ transferCode(pendingTransfer.transfer.transferId) }} · {{ t('{variants} variants · {quantity} units', { variants: pendingTransfer.transfer.items.length, quantity: transferUnits(pendingTransfer.transfer) }) }}</p>
+        <h2 id="transfer-dialog-title">{{ t(pendingTransfer.action === 'dispatch' ? 'Confirm dispatch' : pendingTransfer.action === 'receive' ? 'Confirm receipt' : 'Discard transfer quantities?') }}</h2>
+        <p v-if="pendingTransfer.transfer" id="transfer-dialog-description">{{ pendingTransfer.transfer.sourceLocationCode }} → {{ pendingTransfer.transfer.destinationLocationCode }} · {{ transferCode(pendingTransfer.transfer.transferId) }} · {{ t('{variants} variants · {quantity} units', { variants: pendingTransfer.transfer.items.length, quantity: transferUnits(pendingTransfer.transfer) }) }}</p>
+        <p v-else id="transfer-dialog-description">{{ t(pendingTransfer.action === 'switch-source' ? 'Switching source location discards entered transfer quantities.' : 'You have unsaved transfer quantities. Leaving now discards them.') }}</p>
         <div>
-          <button class="text-button" type="button" @click="closeTransferDialog">{{ t('Cancel') }}</button>
-          <button class="primary-button" type="button" :disabled="!!busy" @click="confirmTransferAction">{{ t(pendingTransfer.action === 'dispatch' ? 'Dispatch' : 'Receive') }}</button>
+          <button class="text-button" type="button" @click="closeTransferDialog">{{ t(pendingTransfer.transfer ? 'Cancel' : 'Keep editing') }}</button>
+          <button class="primary-button" type="button" :disabled="!!busy" @click="confirmTransferAction">{{ t(pendingTransfer.action === 'dispatch' ? 'Dispatch' : pendingTransfer.action === 'receive' ? 'Receive' : pendingTransfer.action === 'switch-source' ? 'Discard and switch' : 'Leave without saving') }}</button>
         </div>
       </form>
     </dialog>
