@@ -121,33 +121,39 @@ public class IndexingService {
     }
 
     private List<ProductIndexRow> loadProducts(Long productId) {
+        String baseSelect = """
+                SELECT p.id, p.name, p.category, p.collection, p.primary_image,
+                       p.upper_construction, p.cut_profile, p.primary_sole_profile,
+                       f.fit_tendency, f.width_profile,
+                       p.intended_use, p.primary_surface
+                FROM dbo.catalog_product p
+                LEFT JOIN dbo.catalog_shoe_fit_profile f ON f.product_id = p.id
+                """;
         if (productId == null) {
             return jdbcTemplate.query(
-                    """
-                            SELECT id, name, category, collection, primary_image
-                            FROM dbo.catalog_product
-                            ORDER BY id ASC
-                            """,
-                    (rs, rowNum) -> new ProductIndexRow(
-                            rs.getLong("id"),
-                            rs.getString("name"),
-                            rs.getString("category"),
-                            rs.getString("collection"),
-                            rs.getString("primary_image")));
+                    baseSelect + "ORDER BY p.id ASC",
+                    (rs, rowNum) -> mapProductRow(rs));
         }
         return jdbcTemplate.query(
-                """
-                        SELECT id, name, category, collection, primary_image
-                        FROM dbo.catalog_product
-                        WHERE id = ?
-                        """,
-                (rs, rowNum) -> new ProductIndexRow(
-                        rs.getLong("id"),
-                        rs.getString("name"),
-                        rs.getString("category"),
-                        rs.getString("collection"),
-                        rs.getString("primary_image")),
+                baseSelect + "WHERE p.id = ?",
+                (rs, rowNum) -> mapProductRow(rs),
                 productId);
+    }
+
+    private ProductIndexRow mapProductRow(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new ProductIndexRow(
+                rs.getLong("id"),
+                rs.getString("name"),
+                rs.getString("category"),
+                rs.getString("collection"),
+                rs.getString("primary_image"),
+                rs.getString("upper_construction"),
+                rs.getString("cut_profile"),
+                rs.getString("primary_sole_profile"),
+                rs.getString("fit_tendency"),
+                rs.getString("width_profile"),
+                rs.getString("intended_use"),
+                rs.getString("primary_surface"));
     }
 
     private Map<Long, Set<String>> loadColorsByProduct(Long productId) {
@@ -182,16 +188,101 @@ public class IndexingService {
     static String buildProductText(ProductIndexRow product, Set<String> colors) {
         StringBuilder sb = new StringBuilder();
         sb.append("Sản phẩm: ").append(product.name());
-        if (product.category() != null && !product.category().isBlank()) {
-            sb.append(" | Danh mục: ").append(product.category().trim());
-        }
-        if (product.collection() != null && !product.collection().isBlank()) {
-            sb.append(" | Bộ sưu tập: ").append(product.collection().trim());
-        }
+        appendPart(sb, "Danh mục", product.category());
+        appendPart(sb, "Bộ sưu tập", product.collection());
         if (colors != null && !colors.isEmpty()) {
             sb.append(" | Màu sắc: ").append(String.join(", ", colors));
         }
+        appendPart(sb, "Chất liệu", labelUpperConstruction(product.upperConstruction()));
+        appendPart(sb, "Cổ giày", labelCutProfile(product.cutProfile()));
+        appendPart(sb, "Loại đế", labelSoleProfile(product.primarySoleProfile()));
+        appendPart(sb, "Phom giày", buildFitLabel(product.fitTendency(), product.widthProfile()));
+        appendPart(sb, "Dịp sử dụng", labelIntendedUse(product.intendedUse()));
+        appendPart(sb, "Mặt đường phù hợp", labelPrimarySurface(product.primarySurface()));
         return sb.toString();
+    }
+
+    private static void appendPart(StringBuilder sb, String label, String value) {
+        if (value != null && !value.isBlank()) {
+            sb.append(" | ").append(label).append(": ").append(value.trim());
+        }
+    }
+
+    private static String labelUpperConstruction(String code) {
+        if (code == null || code.isBlank()) return null;
+        return switch (code.trim().toUpperCase(Locale.ROOT)) {
+            case "SYNTHETIC_LEATHER" -> "da tổng hợp";
+            case "CANVAS_TEXTILE" -> "vải canvas";
+            case "MESH_TEXTILE" -> "vải lưới thoáng khí";
+            case "KNIT_TEXTILE" -> "vải dệt knit ôm chân";
+            case "WOVEN_TEXTILE" -> "vải dệt woven bền chắc";
+            case "MESH_TEXTILE_WITH_SYNTHETIC_OVERLAYS" -> "vải lưới kết hợp phủ da tổng hợp";
+            default -> code.trim();
+        };
+    }
+
+    private static String labelCutProfile(String code) {
+        if (code == null || code.isBlank()) return null;
+        return switch (code.trim().toUpperCase(Locale.ROOT)) {
+            case "LOW_TOP" -> "cổ thấp";
+            case "MID_TOP" -> "cổ lửng";
+            case "HIGH_TOP" -> "cổ cao";
+            default -> code.trim();
+        };
+    }
+
+    private static String labelSoleProfile(String code) {
+        if (code == null || code.isBlank()) return null;
+        return switch (code.trim().toUpperCase(Locale.ROOT)) {
+            case "CUPSOLE" -> "đế cupsole bằng chắc chắn";
+            case "FLEX_GROOVED" -> "đế rãnh dẻo linh hoạt";
+            case "LUGGED" -> "đế gai bám đường địa hình";
+            default -> code.trim();
+        };
+    }
+
+    private static String buildFitLabel(String fitTendency, String widthProfile) {
+        String fit = null;
+        if (fitTendency != null && !fitTendency.isBlank()) {
+            fit = switch (fitTendency.trim().toUpperCase(Locale.ROOT)) {
+                case "TRUE_TO_SIZE" -> "chuẩn size";
+                case "RUNS_SMALL" -> "phom hơi nhỏ";
+                case "RUNS_LARGE" -> "phom hơi rộng";
+                default -> fitTendency.trim();
+            };
+        }
+        String width = null;
+        if (widthProfile != null && !widthProfile.isBlank()) {
+            width = switch (widthProfile.trim().toUpperCase(Locale.ROOT)) {
+                case "NARROW" -> "bề ngang hẹp";
+                case "REGULAR" -> "bề ngang vừa";
+                case "WIDE" -> "bề ngang rộng cho chân bè";
+                default -> widthProfile.trim();
+            };
+        }
+        if (fit != null && width != null) return fit + ", " + width;
+        return fit != null ? fit : width;
+    }
+
+    private static String labelIntendedUse(String code) {
+        if (code == null || code.isBlank()) return null;
+        return switch (code.trim().toUpperCase(Locale.ROOT)) {
+            case "CASUAL_DAILY" -> "đi hằng ngày, dạo phố";
+            case "ROAD_RUNNING" -> "chạy bộ đường nhựa";
+            case "TRAIL_RUNNING" -> "chạy địa hình đường mòn";
+            case "TRAIL_WALKING" -> "đi bộ dã ngoại đường mòn";
+            default -> code.trim();
+        };
+    }
+
+    private static String labelPrimarySurface(String code) {
+        if (code == null || code.isBlank()) return null;
+        return switch (code.trim().toUpperCase(Locale.ROOT)) {
+            case "SMOOTH_HARD_SURFACE" -> "mặt đường phẳng";
+            case "ROAD_TRACK" -> "đường nhựa, sân chạy";
+            case "MIXED_TRAIL" -> "đường mòn hỗn hợp, đất đá";
+            default -> code.trim();
+        };
     }
 
     static String sha256(byte[] content) {
@@ -255,7 +346,19 @@ public class IndexingService {
         return Optional.empty();
     }
 
-    record ProductIndexRow(long id, String name, String category, String collection, String primaryImage) {}
+    record ProductIndexRow(
+            long id,
+            String name,
+            String category,
+            String collection,
+            String primaryImage,
+            String upperConstruction,
+            String cutProfile,
+            String primarySoleProfile,
+            String fitTendency,
+            String widthProfile,
+            String intendedUse,
+            String primarySurface) {}
 
     private record LocalImage(byte[] bytes, String mimeType) {}
 

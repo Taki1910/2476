@@ -51,10 +51,10 @@ class IndexingServiceTest {
         ProductEmbeddingRepository repo = mock(ProductEmbeddingRepository.class);
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
 
-        IndexingService.ProductIndexRow unchanged =
-                new IndexingService.ProductIndexRow(1L, "Alpha Run", "RUNNING", null, null);
-        IndexingService.ProductIndexRow changed =
-                new IndexingService.ProductIndexRow(2L, "Metro Walk", "EVERYDAY", null, null);
+        IndexingService.ProductIndexRow unchanged = new IndexingService.ProductIndexRow(
+                1L, "Alpha Run", "RUNNING", null, null, null, null, null, null, null, null, null);
+        IndexingService.ProductIndexRow changed = new IndexingService.ProductIndexRow(
+                2L, "Metro Walk", "EVERYDAY", null, null, null, null, null, null, null, null, null);
 
         String unchangedHash = IndexingService.sha256(
                 IndexingService.buildProductText(unchanged, Set.of()).getBytes(StandardCharsets.UTF_8));
@@ -110,8 +110,10 @@ class IndexingServiceTest {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
 
         when(jdbc.query(anyString(), any(RowMapper.class))).thenReturn(List.of(
-                new IndexingService.ProductIndexRow(10L, "Shoe A", "RUNNING", null, null),
-                new IndexingService.ProductIndexRow(11L, "Shoe B", "COURT", null, null)));
+                new IndexingService.ProductIndexRow(
+                        10L, "Shoe A", "RUNNING", null, null, null, null, null, null, null, null, null),
+                new IndexingService.ProductIndexRow(
+                        11L, "Shoe B", "COURT", null, null, null, null, null, null, null, null, null)));
         doNothing().when(jdbc).query(anyString(), any(RowCallbackHandler.class));
         when(repo.findContentHash(any(Long.class), eq(EmbeddingKind.TEXT), anyString()))
                 .thenReturn(Optional.empty());
@@ -124,5 +126,26 @@ class IndexingServiceTest {
         assertThat(summary.skipped()).isEqualTo(0);
         assertThat(summary.imageWarnings()).hasSize(2);
         verify(repo).upsert(eq(11L), eq(EmbeddingKind.TEXT), any(), eq("gemini-embedding-2"), anyString());
+    }
+
+    @Test
+    void buildProductText_includesVietnameseMaterialCutSoleFitAndIntendedUse() {
+        IndexingService.ProductIndexRow row = new IndexingService.ProductIndexRow(
+                2L, "Metro Runner", "Running", "Metro Motion", "/products/metro-runner-1200.jpg",
+                "MESH_TEXTILE", "LOW_TOP", "FLEX_GROOVED",
+                "TRUE_TO_SIZE", "WIDE",
+                "ROAD_RUNNING", "ROAD_TRACK");
+
+        String text = IndexingService.buildProductText(row, Set.of("Silver / Ink"));
+
+        assertThat(text)
+                .contains("Sản phẩm: Metro Runner")
+                .contains("Màu sắc: Silver / Ink")
+                .contains("Chất liệu: vải lưới thoáng khí")
+                .contains("Cổ giày: cổ thấp")
+                .contains("Loại đế: đế rãnh dẻo linh hoạt")
+                .contains("Phom giày: chuẩn size, bề ngang rộng cho chân bè")
+                .contains("Dịp sử dụng: chạy bộ đường nhựa")
+                .contains("Mặt đường phù hợp: đường nhựa, sân chạy");
     }
 }
