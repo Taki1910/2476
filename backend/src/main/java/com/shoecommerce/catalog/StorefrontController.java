@@ -92,5 +92,5 @@ public class StorefrontController {
             catch (IllegalArgumentException invalid) { throw new com.shoecommerce.platform.api.InvalidRequestException("INVALID_VOUCHER_SELECTION", "Choose no voucher, enter one code, or select one claimed offer."); }
         }
     }
-    record VoucherSelectionRequest(@NotNull PromotionService.VoucherSelection.Type type, String code, UUID claimId) { }
+    record VoucherSelectionRequest(@NotNull PromotionService.VoucherSelection.Type type, @Size(max = 64) String code, UUID claimId) { }
 }

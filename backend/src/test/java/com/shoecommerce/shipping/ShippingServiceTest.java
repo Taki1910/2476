@@ -18,6 +18,7 @@ import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.platform.api.InvalidRequestException;
+import com.shoecommerce.platform.api.ResourceNotFoundException;
 
 class ShippingServiceTest {
     @Test
@@ -43,5 +44,31 @@ class ShippingServiceTest {
                             error -> assertThat(error.code()).isEqualTo("INVALID_SHIPPING_RULE"));
         }
         verifyNoInteractions(jdbc, audit);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void returnsInvalidRequestForMissingOriginScopeAndNotFoundForMissingRule() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        AuthorizationPolicy authorization = mock(AuthorizationPolicy.class);
+        AuditWriter audit = mock(AuditWriter.class);
+        AddressResolver addresses = mock(AddressResolver.class);
+        Instant now = Instant.parse("2026-12-29T07:00:00Z");
+        ShippingService service = new ShippingService(
+                jdbc, authorization, audit, Clock.fixed(now, ZoneOffset.UTC), addresses);
+        SessionPrincipal actor = mock(SessionPrincipal.class);
+
+        ShippingService.Draft missingScope = new ShippingService.Draft(
+                null, 1, null, null, "79", null, "INTER_PROVINCE", 30_000L, 1, now, null);
+        assertThatThrownBy(() -> service.createDraft(actor, missingScope))
+                .isInstanceOfSatisfying(InvalidRequestException.class,
+                        error -> assertThat(error.code()).isEqualTo("INVALID_SHIPPING_RULE"));
+
+        org.mockito.Mockito.when(jdbc.query(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class),
+                org.mockito.ArgumentMatchers.any(UUID.class))).thenReturn(List.of());
+        assertThatThrownBy(() -> service.publish(actor, UUID.randomUUID()))
+                .isInstanceOfSatisfying(ResourceNotFoundException.class,
+                        error -> assertThat(error.code()).isEqualTo("SHIPPING_RULE_NOT_FOUND"));
     }
 }

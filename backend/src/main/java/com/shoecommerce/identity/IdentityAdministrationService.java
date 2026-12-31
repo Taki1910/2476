@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.platform.api.BusinessConflictException;
+import com.shoecommerce.platform.api.ResourceNotFoundException;
 
 @Service
 public class IdentityAdministrationService {
@@ -53,12 +54,16 @@ public class IdentityAdministrationService {
         validateLogin(normalizedLogin);
         validatePassword(plaintextPassword);
         Instant now = clock.instant();
-        UserAccount account = accounts.saveAndFlush(
-                UserAccount.create(normalizedLogin, passwordEncoder.encode(plaintextPassword), now));
-        authorities.addRole(account.id(), role);
-        auditWriter.append(actor, "ACCOUNT_CREATED", "USER_ACCOUNT", account.publicId(), null, null,
-                Map.of("role", role.name()));
-        return account.publicId();
+        try {
+            UserAccount account = accounts.saveAndFlush(
+                    UserAccount.create(normalizedLogin, passwordEncoder.encode(plaintextPassword), now));
+            authorities.addRole(account.id(), role);
+            auditWriter.append(actor, "ACCOUNT_CREATED", "USER_ACCOUNT", account.publicId(), null, null,
+                    Map.of("role", role.name()));
+            return account.publicId();
+        } catch (DataIntegrityViolationException exception) {
+            throw new BusinessConflictException("IDENTITY_ALREADY_EXISTS", "An account with this login already exists.");
+        }
     }
 
     @Transactional
@@ -82,6 +87,9 @@ public class IdentityAdministrationService {
     public boolean setAccountEnabled(SessionPrincipal actor, UUID accountPublicId, boolean enabled) {
         authorization.requirePermission(actor, PermissionCode.IDENTITY_MANAGE);
         UserAccount account = lockedAccount(accountPublicId);
+        if (!enabled && account.id() == actor.accountId()) {
+            throw new BusinessConflictException("SELF_DISABLE_FORBIDDEN", "Administrators cannot disable their own account.");
+        }
         if ((account.status() == UserAccount.Status.ENABLED) == enabled) {
             return false;
         }
@@ -113,7 +121,7 @@ public class IdentityAdministrationService {
 
     private UserAccount lockedAccount(UUID accountPublicId) {
         return accounts.findByPublicIdForUpdate(accountPublicId)
-                .orElseThrow(() -> new IllegalArgumentException("Account not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("ACCOUNT_NOT_FOUND", "Account not found."));
     }
 
     private static void validateLogin(String login) {

@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.validation.Valid;
+
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.merchandising.ProductPresentationService.ManagementState;
 import com.shoecommerce.merchandising.ProductPresentationService.PublishDraft;
@@ -40,13 +42,13 @@ public class ProductPresentationController {
 
     @PutMapping("/{productId}/draft")
     RevisionView save(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID productId,
-            @RequestBody SaveDraft command) {
+            @Valid @RequestBody SaveDraft command) {
         return presentations.saveDraft(actor, productId, command);
     }
 
     @PostMapping("/{productId}/publish")
     RevisionView publish(@AuthenticationPrincipal SessionPrincipal actor, @PathVariable UUID productId,
-            @RequestBody PublishDraft command) {
+            @Valid @RequestBody PublishDraft command) {
         return presentations.publish(actor, productId, command);
     }
 }
