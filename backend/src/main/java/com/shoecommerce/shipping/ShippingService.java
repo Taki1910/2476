@@ -22,6 +22,7 @@ import com.shoecommerce.identity.PermissionCode;
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.platform.api.BusinessConflictException;
 import com.shoecommerce.platform.api.InvalidRequestException;
+import com.shoecommerce.platform.api.ResourceNotFoundException;
 
 @Service
 public class ShippingService {
@@ -227,7 +228,7 @@ public class ShippingService {
             destination_province_code,destination_district_code,zone_code,fee_amount,priority,valid_from,valid_to
           FROM shipping_rate_rule WHERE public_id=?
           """, ShippingService::mapRule, id);
-        if(rows.isEmpty()) throw new IllegalArgumentException("Shipping rule not found"); return rows.getFirst();
+        if(rows.isEmpty()) throw new ResourceNotFoundException("SHIPPING_RULE_NOT_FOUND", "Shipping rule not found."); return rows.getFirst();
     }
 
     private static RuleView mapRule(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
@@ -247,6 +248,9 @@ public class ShippingService {
 
     private void authorizeScope(SessionPrincipal actor,String scope,UUID locationId) {
         authorization.requirePermission(actor,PermissionCode.SHIPPING_RATE_MANAGE);
+        if (scope == null || scope.isBlank()) {
+            throw new InvalidRequestException("INVALID_SHIPPING_RULE", "Shipping origin scope is required.");
+        }
         if("GLOBAL".equals(scope)) {
             if (locationId != null) throw new InvalidRequestException("INVALID_SHIPPING_RULE", "Global shipping rules must not specify an origin location.");
             authorization.requirePermission(actor,PermissionCode.IDENTITY_MANAGE);

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import '../operations-ui'
 import { operationsApi } from '../operations-api'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { type ManagerProductListItem } from '../api'
+import { aiSearchApi, type ProductTagSuggestion, type ReindexSummary } from '../ai-search-api'
 import { errorCopy, formatVnd } from '../format'
 import { statusLabel, t } from '../i18n'
 
@@ -16,6 +17,75 @@ const showCreate = ref(false)
 const error = ref('')
 const createError = ref('')
 const draft = reactive({ name: '', category: '', collection: '', heroImage: '', primaryImage: '' })
+const tagFile = ref<File | null>(null)
+const tagging = ref(false)
+const tagError = ref('')
+const tagSuggestion = ref<ProductTagSuggestion | null>(null)
+const reindexing = ref(false)
+const reindexError = ref('')
+const reindexSummary = ref<ReindexSummary | null>(null)
+const primaryImageWarning = computed(() => {
+  const path = draft.primaryImage.trim()
+  if (!path) return 'Lưu ý AI: nếu chưa có primary_image (.jpg/.jpeg/.png cục bộ), sản phẩm chỉ được tìm theo mô tả chữ.'
+  const lower = path.toLowerCase()
+  if (lower.startsWith('http://') || lower.startsWith('https://') || path.includes('..')) {
+    return 'Lưu ý AI: chỉ đường dẫn file ảnh cục bộ (ví dụ /products/ten-giay.jpg) mới được index cho tìm kiếm bằng ảnh.'
+  }
+  if (!lower.endsWith('.jpg') && !lower.endsWith('.jpeg') && !lower.endsWith('.png')) {
+    return 'Lưu ý AI: định dạng chưa hỗ trợ cho tìm kiếm bằng ảnh (hiện chỉ index .jpg, .jpeg, .png cục bộ).'
+  }
+  return ''
+})
+
+function onTagFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  tagError.value = ''
+  tagSuggestion.value = null
+  if (!file) { tagFile.value = null; return }
+  if (file.type !== 'image/jpeg' && file.type !== 'image/png') {
+    tagError.value = 'Chỉ chấp nhận ảnh định dạng JPEG hoặc PNG.'
+    tagFile.value = null
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    tagError.value = 'Dung lượng ảnh tối đa là 5 MB.'
+    tagFile.value = null
+    return
+  }
+  tagFile.value = file
+}
+
+// Chỉ điền gợi ý vào form để admin tự kiểm tra và sửa; tuyệt đối không tự gọi API tạo sản phẩm.
+async function suggestTagsFromImage() {
+  if (!tagFile.value) { tagError.value = 'Vui lòng chọn ảnh giày trước.'; return }
+  tagging.value = true
+  tagError.value = ''
+  try {
+    const suggestion = await aiSearchApi.suggestProductTags(tagFile.value)
+    tagSuggestion.value = suggestion
+    if (!draft.name.trim() && suggestion.suggestedName) draft.name = suggestion.suggestedName
+    if (!draft.category.trim() && suggestion.suggestedCategory) draft.category = suggestion.suggestedCategory
+    if (!draft.collection.trim() && suggestion.suggestedStyle) draft.collection = suggestion.suggestedStyle
+  } catch (reason) {
+    tagError.value = reason instanceof Error ? reason.message : 'Không thể gọi AI gợi ý thẻ.'
+  } finally {
+    tagging.value = false
+  }
+}
+
+async function reindexEmbeddings() {
+  reindexing.value = true
+  reindexError.value = ''
+  reindexSummary.value = null
+  try {
+    reindexSummary.value = await aiSearchApi.reindexEmbeddings()
+  } catch (reason) {
+    reindexError.value = reason instanceof Error ? reason.message : 'Không thể cập nhật vector AI.'
+  } finally {
+    reindexing.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -53,11 +123,33 @@ onMounted(load)
   <section class="operations-page product-management catalog-index">
     <header class="catalog-management-heading">
       <div><h1>{{ t('Products') }}</h1><p>{{ t('Draft and published catalog facts, pricing completeness, and authorized inventory evidence.') }}</p></div>
-      <div class="catalog-heading-actions"><strong>{{ products.length }} {{ t('products') }}</strong><button class="primary-button" type="button" :disabled="creating" @click="showCreate = !showCreate">{{ t(showCreate ? 'Close' : 'Create product') }}</button></div>
+      <div class="catalog-heading-actions"><strong>{{ products.length }} {{ t('products') }}</strong><button class="text-button" type="button" :disabled="reindexing" @click="reindexEmbeddings">{{ reindexing ? 'Đang cập nhật vector…' : 'Cập nhật vector AI' }}</button><button class="primary-button" type="button" :disabled="creating" @click="showCreate = !showCreate">{{ t(showCreate ? 'Close' : 'Create product') }}</button></div>
     </header>
+    <p v-if="reindexError" class="form-error" role="alert">{{ reindexError }}</p>
+    <div v-if="reindexSummary" class="inline-state" role="status">
+      <p>Đã cập nhật vector AI — Text: {{ reindexSummary.indexedText }}, Ảnh: {{ reindexSummary.indexedImage }}, Bỏ qua: {{ reindexSummary.skipped }}, Lỗi: {{ reindexSummary.failed }}.</p>
+      <ul v-if="reindexSummary.imageWarnings?.length" class="warning-copy">
+        <li v-for="warning in reindexSummary.imageWarnings" :key="warning">{{ warning }}</li>
+      </ul>
+    </div>
 
     <form v-if="showCreate" class="catalog-identity-form catalog-create-form" @submit.prevent="createProduct">
       <div class="catalog-section-heading"><div><h2>{{ t('Create product') }}</h2><p>{{ t('Start with identity facts, then continue variants, pricing, inventory, content, and publication on the product workspace.') }}</p></div></div>
+      <div class="ai-autotag-box">
+        <label>
+          <span>Gợi ý bằng AI từ ảnh giày (JPEG/PNG, tối đa 5 MB)</span>
+          <input type="file" accept="image/jpeg,image/png" :disabled="tagging || creating" @change="onTagFileChange">
+        </label>
+        <button class="text-button" type="button" :disabled="tagging || creating || !tagFile" @click="suggestTagsFromImage">
+          {{ tagging ? 'Đang phân tích ảnh…' : 'Gợi ý thẻ bằng AI' }}
+        </button>
+        <p v-if="tagError" class="form-error" role="alert">{{ tagError }}</p>
+        <div v-if="tagSuggestion" class="inline-state" role="status">
+          <p><strong>Gợi ý (hãy kiểm tra và chỉnh sửa trước khi lưu):</strong></p>
+          <p>Tên: {{ tagSuggestion.suggestedName }} · Danh mục: {{ tagSuggestion.suggestedCategory }} · Kiểu dáng: {{ tagSuggestion.suggestedStyle }}</p>
+          <p>Màu: {{ tagSuggestion.suggestedColors.join(', ') }} · Mô tả: {{ tagSuggestion.suggestedDescription }}</p>
+        </div>
+      </div>
       <div class="catalog-form-grid">
         <label><span>{{ t('Product name') }}</span><input v-model.trim="draft.name" required maxlength="160" :disabled="creating"></label>
         <label><span>{{ t('Category') }}</span><input v-model.trim="draft.category" maxlength="32" :disabled="creating"></label>
@@ -65,6 +157,7 @@ onMounted(load)
         <label><span>{{ t('Hero image reference') }}</span><input v-model.trim="draft.heroImage" maxlength="255" :disabled="creating"></label>
         <label><span>{{ t('Primary image reference') }}</span><input v-model.trim="draft.primaryImage" maxlength="255" :disabled="creating"></label>
       </div>
+      <p v-if="primaryImageWarning" class="warning-copy" role="note">{{ primaryImageWarning }}</p>
       <p v-if="createError" class="form-error" role="alert">{{ createError }}</p>
       <button class="primary-button" type="submit" :disabled="creating">{{ t(creating ? 'Creating…' : 'Create and continue') }}</button>
     </form>

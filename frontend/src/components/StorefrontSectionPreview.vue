@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { ProductSummary, PublicOffer } from '../api'
-import { formatPromotionBadge, formatSizeAvailability, formatVnd } from '../format'
+import { displayCategory, formatPromotionBadge, formatSizeAvailability, formatVnd } from '../format'
 import { locale, t } from '../i18n'
 import {
   MEDIA_OPTIONS, storefrontCtaLocation, type StorefrontCustomerSection, type StorefrontSectionDraft,
@@ -94,7 +94,7 @@ function productEvidence(product: ProductSummary) {
         <li v-for="(product, index) in selectedProducts" :key="product.id" :data-lead="index === 0">
           <RouterLink v-if="mode === 'customer'" class="product-card" :to="`/products/${product.id}`" :aria-label="`${t('View product')}: ${product.name}`">
             <div class="product-image"><img :src="productImage(product)" :alt="productImageAlt(product)" width="640" height="480" loading="lazy" @error="handleProductImageError"><span v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount" class="product-promo-badge">{{ formatPromotionBadge(product.activePromotion) }}</span></div>
-            <div class="product-card-copy"><h3>{{ product.name }}</h3><div><strong><template v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount">{{ formatVnd(product.activePromotion.discountedFromAmount) }} <s class="price-original">{{ formatVnd(product.fromAmount) }}</s></template><template v-else>{{ formatVnd(product.fromAmount) }}</template></strong><span>{{ formatSizeAvailability(product) }}</span></div><p class="product-card-taxonomy">{{ product.category ? t(product.category) : product.collection ?? t('Available by size') }}</p><p v-if="productEvidence(product)" class="product-card-evidence">{{ productEvidence(product) }}</p></div>
+            <div class="product-card-copy"><h3>{{ product.name }}</h3><div><strong><template v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount">{{ formatVnd(product.activePromotion.discountedFromAmount) }} <s class="price-original">{{ formatVnd(product.fromAmount) }}</s></template><template v-else>{{ formatVnd(product.fromAmount) }}</template></strong><span>{{ formatSizeAvailability(product) }}</span></div><p class="product-card-taxonomy">{{ displayCategory(product.category) ? t(displayCategory(product.category)) : product.collection ?? t('Available by size') }}</p><p v-if="productEvidence(product)" class="product-card-evidence">{{ productEvidence(product) }}</p></div>
           </RouterLink>
           <template v-else>
             <img :src="productImage(product)" :alt="productImageAlt(product)">

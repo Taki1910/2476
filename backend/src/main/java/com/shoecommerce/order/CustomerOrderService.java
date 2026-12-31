@@ -35,6 +35,7 @@ import com.shoecommerce.fulfillment.PickupFulfillment;
 import com.shoecommerce.fulfillment.PickupFulfillmentService;
 import com.shoecommerce.platform.api.BusinessConflictException;
 import com.shoecommerce.platform.api.InvalidRequestException;
+import com.shoecommerce.platform.api.ResourceNotFoundException;
 import com.shoecommerce.pricing.PriceQuoteService;
 import com.shoecommerce.pricing.CartQuoteService;
 import com.shoecommerce.pricing.VariantPrice;
@@ -300,7 +301,7 @@ public class CustomerOrderService {
     @Transactional
     public OrderView cancelOwn(SessionPrincipal actor, UUID orderId) {
         authorization.requirePermission(actor, PermissionCode.ORDER_PLACE);
-        CustomerOrder order = orders.findLockedByPublicId(orderId).orElseThrow(() -> new IllegalArgumentException("Order not found"));
+        CustomerOrder order = orders.findLockedByPublicId(orderId).orElseThrow(() -> new ResourceNotFoundException("ORDER_NOT_FOUND", "Order not found."));
         ownership.requireOwnership(actor, order.ownerAccountPublicId());
         if (order.cancelled()) return view(order);
         if (!order.pendingPayment()) throw new BusinessConflictException("Paid Order cannot be cancelled without a refund policy");
@@ -316,7 +317,7 @@ public class CustomerOrderService {
         return view(order);
     }
 
-    private CustomerOrder order(UUID id) { return orders.findByPublicId(id).orElseThrow(() -> new IllegalArgumentException("Order not found")); }
+    private CustomerOrder order(UUID id) { return orders.findByPublicId(id).orElseThrow(() -> new ResourceNotFoundException("ORDER_NOT_FOUND", "Order not found.")); }
     private static void checkedTotal(long unitPrice, long quantity) {
         try {
             long total = Math.multiplyExact(unitPrice, quantity);
@@ -435,9 +436,16 @@ public class CustomerOrderService {
 
     public record OrderPage(List<OrderView> items, int page, int size, boolean hasNext) { }
 
-    public record FulfillmentRequest(PickupFulfillment.Type type, UUID pickupLocationId, DeliveryRequest delivery) { }
-    public record DeliveryRequest(String receiverName, String receiverPhone, String provinceCode, String districtCode,
-            String wardCode, String addressLine, String note) { }
+    public record FulfillmentRequest(@jakarta.validation.constraints.NotNull PickupFulfillment.Type type,
+            UUID pickupLocationId, @jakarta.validation.Valid DeliveryRequest delivery) { }
+    public record DeliveryRequest(
+            @jakarta.validation.constraints.Size(max = 120) String receiverName,
+            @jakarta.validation.constraints.Size(max = 32) String receiverPhone,
+            @jakarta.validation.constraints.Size(max = 32) String provinceCode,
+            @jakarta.validation.constraints.Size(max = 32) String districtCode,
+            @jakarta.validation.constraints.Size(max = 32) String wardCode,
+            @jakarta.validation.constraints.Size(max = 240) String addressLine,
+            @jakarta.validation.constraints.Size(max = 500) String note) { }
     private record FulfillmentIntent(PickupFulfillment.Type type, UUID pickupLocationId,
             PickupFulfillment.DeliveryDetails delivery) {
         String fingerprint() {

@@ -89,6 +89,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <argLine>-javaagent:${net.bytebuddy:byte-buddy-agent:jar}</argLine>
+                    <excludedGroups>eval</excludedGroups>
                 </configuration>
             </plugin>
             <plugin>

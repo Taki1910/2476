@@ -7,6 +7,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.validation.Valid;
+
 import com.shoecommerce.identity.SessionPrincipal;
 import com.shoecommerce.merchandising.MerchandisingAssistant.Availability;
 import com.shoecommerce.merchandising.MerchandisingAssistant.CopySuggestion;
@@ -28,13 +30,13 @@ public class MerchandisingAssistantController {
 
     @PostMapping("/copy")
     CopySuggestion copy(@AuthenticationPrincipal SessionPrincipal actor,
-            @RequestBody MerchandisingAssistantService.CopyRequest request) {
+            @Valid @RequestBody MerchandisingAssistantService.CopyRequest request) {
         return assistant.rewriteCopy(actor, request);
     }
 
     @PostMapping("/intent")
     IntentInterpretation intent(@AuthenticationPrincipal SessionPrincipal actor,
-            @RequestBody MerchandisingAssistantService.IntentRequest request) {
+            @Valid @RequestBody MerchandisingAssistantService.IntentRequest request) {
         return assistant.interpretIntent(actor, request);
     }
 }

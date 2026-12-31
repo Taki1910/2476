@@ -1,0 +1,76 @@
+[
+  {
+    "id": "q-running-road",
+    "query": "giày chạy bộ đường nhựa thoáng khí",
+    "category": "Running",
+    "expectedProductNames": ["Metro Runner", "Pace Knit", "Lite Runner", "Form Trainer"],
+    "expectEmpty": false
+  },
+  {
+    "id": "q-trail-grip",
+    "query": "giày chạy địa hình bám đường tốt",
+    "category": "Trail",
+    "expectedProductNames": ["Trail Form", "Urban Hiker", "Trail Edge"],
+    "expectEmpty": false
+  },
+  {
+    "id": "q-court-classic",
+    "query": "giày cổ thấp đánh sân hoặc đi hằng ngày",
+    "category": "Court",
+    "expectedProductNames": ["Court Classic", "Basket Retro", "Court High"],
+    "expectEmpty": false
+  },
+  {
+    "id": "q-canvas-daily",
+    "query": "giày vải canvas nhẹ nhàng đi học",
+    "category": "Canvas",
+    "expectedProductNames": ["Daily Canvas", "Canvas Low"],
+    "expectEmpty": false
+  },
+  {
+    "id": "q-slipon-loafer",
+    "query": "giày lười đi làm không cần buộc dây",
+    "category": "Slip-on",
+    "expectedProductNames": ["City Loafer"],
+    "expectEmpty": false
+  },
+  {
+    "id": "q-lifestyle-high",
+    "query": "giày cổ cao phong cách đường phố",
+    "expectedProductNames": ["Street High", "Court High", "After Dark"],
+    "expectEmpty": false
+  },
+  {
+    "id": "q-smart-casual",
+    "query": "giày da cổ thấp lịch sự đi làm",
+    "expectedProductNames": ["Studio Low", "Court Classic"],
+    "expectEmpty": false
+  },
+  {
+    "id": "q-black-under-1500k",
+    "query": "giày màu đen giá dưới 1 triệu 5",
+    "color": "black",
+    "maxPrice": 1500000,
+    "expectedProductNames": [],
+    "expectEmpty": false,
+    "note": "Chờ user duyệt danh sách tên sản phẩm cụ thể sau khi đối chiếu giá khuyến mãi"
+  },
+  {
+    "id": "q-negative-rice-cooker",
+    "query": "nồi cơm điện cao tần 1.8 lít",
+    "expectedProductNames": [],
+    "expectEmpty": true
+  },
+  {
+    "id": "q-negative-laptop",
+    "query": "laptop gaming RTX 4060 màn hình 165Hz",
+    "expectedProductNames": [],
+    "expectEmpty": true
+  },
+  {
+    "id": "q-negative-fashion-dress",
+    "query": "váy maxi đi biển mùa hè chất liệu voan",
+    "expectedProductNames": [],
+    "expectEmpty": true
+  }
+]

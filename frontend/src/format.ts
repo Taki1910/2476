@@ -49,6 +49,14 @@ export function formatSizeAvailability(product: Pick<ProductSummary, 'availableS
   return `${product.availableVariantCount} ${t('available sizes')}`
 }
 
+const EVERYDAY_DISPLAY_CATEGORIES = new Set(['canvas', 'lifestyle', 'smart casual'])
+
+export function displayCategory(category?: string | null): string {
+  const trimmed = category?.trim()
+  if (!trimmed) return ''
+  return EVERYDAY_DISPLAY_CATEGORIES.has(trimmed.toLowerCase()) ? 'Everyday' : trimmed
+}
+
 export const formatVnd = (amount: number | string) =>
   `${new Intl.NumberFormat(locale.value, { maximumFractionDigits: 0 }).format(typeof amount === 'string' ? BigInt(amount) : amount)}\u00a0₫`
 

@@ -24,6 +24,7 @@ import com.shoecommerce.order.CustomerOrder;
 import com.shoecommerce.order.CustomerOrderRepository;
 import com.shoecommerce.payment.VoidService;
 import com.shoecommerce.platform.api.BusinessConflictException;
+import com.shoecommerce.platform.api.ResourceNotFoundException;
 
 @Service
 public class PickupCancellationTransactionService {
@@ -56,7 +57,7 @@ public class PickupCancellationTransactionService {
         // ponytail: reuse the per-actor command fence instead of adding a command-key table.
         accounts.findByPublicIdForUpdate(actor.publicId()).orElseThrow();
         CustomerOrder order = orders.findLockedByPublicId(orderId)
-                .orElseThrow(() -> new IllegalArgumentException("Order not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("ORDER_NOT_FOUND", "Order not found."));
         CustomerOrder.PaymentFacts facts = order.paymentFacts();
         authorize(actor, facts);
         PickupFulfillment fulfillment = fulfillments.findLockedByOrder(order).orElse(null);
@@ -107,7 +108,7 @@ public class PickupCancellationTransactionService {
     public VoidService.Reservation retry(SessionPrincipal actor, UUID orderId, String key) {
         accounts.findByPublicIdForUpdate(actor.publicId()).orElseThrow();
         CustomerOrder order = orders.findLockedByPublicId(orderId)
-                .orElseThrow(() -> new IllegalArgumentException("Order not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("ORDER_NOT_FOUND", "Order not found."));
         CustomerOrder.PaymentFacts facts = order.paymentFacts();
         authorize(actor, facts);
         PickupFulfillment fulfillment = fulfillments.findLockedByOrder(order)

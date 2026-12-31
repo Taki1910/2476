@@ -131,7 +131,7 @@ const vietnamese: Record<string, string> = {
   'Knit upper for road and track running.': 'Thân giày dệt kim cho những buổi chạy đường nhựa và đường chạy.',
   'Woven upper and lugged sole for mixed-trail walks.': 'Thân giày dệt thoi và đế vấu cho đi bộ trên địa hình hỗn hợp.',
   'Mesh upper with overlays and a lugged sole for mixed-trail runs.': 'Thân giày lưới có lớp gia cố và đế vấu cho chạy địa hình hỗn hợp.',
-  'Illustrative product view. Your color and size selection below is what applies to the cart.': 'Hình minh họa sản phẩm theo màu chính. Màu sắc và kích cỡ bạn chọn bên dưới mới áp dụng vào giỏ hàng.',
+  'Illustrative product view. Your color and size selection below is what applies to the cart.': 'Hình minh họa theo phối màu chính. Màu sắc và cỡ giày bạn chọn bên dưới sẽ được áp dụng vào giỏ hàng.',
   'Add at least one section before saving.': 'Hãy thêm ít nhất một khu vực trước khi lưu.', 'HOME can contain at most 8 sections.': 'HOME chỉ được có tối đa 8 khu vực.',
   'Section {position}: complete both titles and both CTA labels.': 'Khu vực {position}: hãy điền đủ hai tiêu đề và hai nhãn CTA.',
   'Section {position}: supporting text must be completed in both languages or left empty.': 'Khu vực {position}: nội dung hỗ trợ phải có đủ hai ngôn ngữ hoặc để trống cả hai.',
@@ -233,6 +233,10 @@ const vietnamese: Record<string, string> = {
   'Moss / Sand': 'Rêu / Cát', 'Black / Pink': 'Đen / Hồng', 'Natural / Navy': 'Tự nhiên / Xanh navy',
   'Chalk / Red': 'Trắng phấn / Đỏ', 'Stone / Lime': 'Xám đá / Xanh chanh', 'Black / Olive': 'Đen / Ô liu',
   'Brown Leather': 'Nâu da', 'Grey / White': 'Xám / Trắng', 'All Black': 'Đen toàn bộ', 'Beige': 'Be',
+  'Red': 'Đỏ', 'Burgundy': 'Đỏ đô', 'Green': 'Xanh lá', 'Orange': 'Cam', 'Pink': 'Hồng', 'Olive': 'Ô liu',
+  'Sand': 'Cát', 'Gum': 'Nâu cao su', 'Silver': 'Bạc', 'Ink': 'Đen mực', 'Ivory': 'Ngà', 'Moss': 'Rêu',
+  'Natural': 'Tự nhiên', 'Stone': 'Xám đá', 'Lime': 'Xanh chanh', 'Grey': 'Xám', 'Gray': 'Xám',
+  'Brown': 'Nâu', 'Blue': 'Xanh dương', 'Tan': 'Nâu nhạt', 'Yellow': 'Vàng', 'Purple': 'Tím',
   'White / Green': 'Trắng / Xanh lá', 'Black / Gum': 'Đen / Nâu cao su', 'Navy / Orange': 'Xanh navy / Cam',
   'Black / Sand': 'Đen / Cát', 'Black / Silver': 'Đen / Bạc',
   'Illustrative image': 'Ảnh minh họa',
@@ -270,7 +274,12 @@ const vietnamese: Record<string, string> = {
   'Status explanation': 'Giải thích trạng thái',
   'This report is read-only. A specific provider reason and a resolution action are not exposed. Keep both references for the authorized financial review.': 'Báo cáo chỉ để đối chiếu. Chưa có lý do chi tiết từ nhà cung cấp hoặc thao tác xử lý trên màn hình này. Giữ cả hai mã để người có thẩm quyền kiểm tra tài chính.',
   'Skip to main content': 'Chuyển đến nội dung chính',
-  'Store': 'Cửa hàng', 'Storefront': 'Cửa hàng', 'Operations': 'Vận hành', 'My orders': 'Đơn hàng của tôi', 'My Orders': 'Đơn hàng của tôi',
+  'Store': 'Cửa hàng', 'Storefront': 'Quản lý mặt tiền', 'Operations': 'Vận hành', 'My orders': 'Đơn hàng của tôi', 'My Orders': 'Đơn hàng của tôi',
+  'This management workspace is optimized for desktop or landscape tablet. Scroll tables horizontally on narrow screens.': 'Khu vực quản trị này tối ưu cho máy tính hoặc máy tính bảng ngang. Trên màn hình nhỏ, bạn có thể cuộn ngang để xem đầy đủ bảng số liệu.',
+  'Start date must be on or before end date.': 'Từ ngày phải trước hoặc bằng đến ngày.',
+  '{count} transactions require reconciliation review': 'Có {count} giao dịch cần kiểm tra đối soát',
+  '{amount} excluded from net sales until settled.': '{amount} chưa tính vào doanh thu thuần cho đến khi chốt đối soát.',
+  'Review exceptions': 'Xem & xử lý ngay',
   'Search': 'Tìm kiếm', 'Cart': 'Giỏ hàng', 'Cart items': 'Sản phẩm trong giỏ',
   'Sign in': 'Đăng nhập', 'Signing in…': 'Đang đăng nhập…', 'Sign out': 'Đăng xuất',
   'Register': 'Đăng ký', 'Create account': 'Tạo tài khoản', 'Creating account…': 'Đang tạo tài khoản…',
@@ -322,7 +331,7 @@ const vietnamese: Record<string, string> = {
   'Results for “{query}”': 'Kết quả cho “{query}”', 'Matched: {criteria}': 'Đã nhận diện: {criteria}', 'Try a broader product name, color, use, or price.': 'Hãy thử tên sản phẩm, màu sắc, nhu cầu hoặc mức giá rộng hơn.',
   'Up to {price}': 'Tối đa {price}', 'Exact product code': 'Đúng mã sản phẩm', 'Running': 'Chạy bộ', 'Everyday': 'Đi hằng ngày', 'Court': 'Court cổ điển', 'Training': 'Tập luyện', 'Lifestyle': 'Phong cách sống', 'Limited': 'Phiên bản giới hạn', 'Smart Casual': 'Lịch sự thường ngày', 'Canvas': 'Vải canvas', 'Slip-on': 'Giày lười', 'Chalk': 'Trắng ngà', 'Cream': 'Kem', 'Navy': 'Xanh navy',
   'You might like': 'Có thể bạn sẽ thích', 'Choose a color': 'Chọn màu sắc', 'Color': 'Màu sắc',
-  'Back to results': 'Quay lại kết quả', 'Fit': 'Độ vừa', 'Not sure about size?': 'Chưa chắc về kích cỡ?', 'View the size and fit guide': 'Xem hướng dẫn kích cỡ và độ vừa',
+  'Back to results': 'Quay lại kết quả', 'Fit': 'Độ vừa', 'Not sure about size?': 'Chưa chắc về kích cỡ?', 'View the size and fit guide': 'Bảng quy đổi size',
   'Choose a color first': 'Hãy chọn màu trước', 'Choose a color before selecting a size.': 'Hãy chọn màu trước khi chọn kích cỡ.',
   'Available in {color}': 'Còn hàng ở màu {color}', 'Requested · Unavailable': 'Đã chọn · Hết hàng',
   'Explore the full collection. Search by product name, SKU, color, or category, then choose the right size.': 'Khám phá bộ sưu tập. Tìm theo tên, SKU, màu sắc hoặc danh mục rồi chọn kích cỡ phù hợp.',
@@ -334,7 +343,8 @@ const vietnamese: Record<string, string> = {
   'Select a size first': 'Hãy chọn kích cỡ trước', 'Select an available size before adding this product to your cart.': 'Chọn một kích cỡ còn hàng trước khi thêm sản phẩm vào giỏ.',
   'We confirm the current price and availability before you place the order.': 'Chúng tôi xác nhận lại giá và tình trạng hàng trước khi bạn đặt hàng.',
   'Choose pickup or delivery in your cart.': 'Chọn nhận tại cửa hàng hoặc giao hàng trong giỏ hàng.',
-  'Review final price and availability in your cart, where you can choose pickup or delivery.': 'Xem giá cuối cùng và tình trạng hàng trong giỏ hàng; chọn nhận tại cửa hàng hoặc giao tận nơi.',
+  'Fixed: 1 pair / sale': 'Cố định: 1 đôi / lần',
+  'Review final price and availability in your cart, where you can choose pickup or delivery.': 'Kiểm tra giá cuối cùng và chọn nhận tại cửa hàng hoặc giao tận nơi trong giỏ hàng.',
   'Available sizes and colors': 'Kích cỡ và màu sắc hiện có',
   'Availability can change while other customers check out. Exact store stock stays private.': 'Tình trạng hàng có thể thay đổi khi khách khác thanh toán. Số lượng tồn kho chính xác không hiển thị công khai.', 'Availability can change until your order is placed.': 'Tình trạng hàng có thể thay đổi cho đến khi bạn đặt hàng.',
   'Price waits for your size.': 'Chọn kích cỡ để xem giá.', 'Select an available variant to request the current price.': 'Chọn một phiên bản còn hàng để xem giá hiện tại.',
@@ -346,10 +356,10 @@ const vietnamese: Record<string, string> = {
   'Size and fit guide': 'Hướng dẫn kích cỡ và độ vừa', 'Sizing system': 'Hệ kích cỡ',
   'Fit tendency': 'Xu hướng độ vừa', 'Width profile': 'Độ rộng',
   'Runs small': 'Phom nhỏ', 'True to size': 'Chuẩn kích cỡ', 'Runs large': 'Phom lớn',
-  'Narrow': 'Hẹp', 'Regular': 'Tiêu chuẩn', 'Wide': 'Rộng',
+  'Narrow': 'Bề ngang hẹp', 'Regular': 'Bề ngang tiêu chuẩn', 'Wide': 'Bề ngang rộng',
   'Foot length': 'Chiều dài bàn chân', 'Foot width': 'Chiều rộng bàn chân',
   'These measurements are sizing guidance, not a guarantee of fit.': 'Các số đo này chỉ để hướng dẫn chọn kích cỡ, không bảo đảm độ vừa.',
-  'Find my size': 'Tìm kích cỡ phù hợp', 'Photo-assisted fit recommendation': 'Gợi ý kích cỡ qua ảnh',
+  'Find my size': 'Gợi ý theo cỡ chân', 'Photo-assisted fit recommendation': 'Gợi ý kích cỡ qua ảnh',
   'Quick size or optional photo guidance': 'Gợi ý nhanh theo size hoặc đo bằng ảnh',
   'Choose quick guidance or an A4-calibrated photo estimate.': 'Chọn gợi ý nhanh hoặc ước lượng qua ảnh có giấy A4.',
   'Choose a guidance method': 'Chọn cách gợi ý', 'Both paths keep the final size choice with you.': 'Cả hai cách đều để bạn tự quyết định size cuối cùng.',
@@ -813,8 +823,24 @@ export function registerTranslations(dictionary: Record<string, string>) {
   Object.assign(vietnamese, dictionary)
 }
 
+function hasTranslation(key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(vietnamese, key)
+}
+
+function translateKey(key: string): string {
+  if (locale.value !== 'vi-VN') return key
+  if (hasTranslation(key)) return vietnamese[key]
+  if (key.includes(' / ')) {
+    const parts = key.split(' / ')
+    if (parts.every(hasTranslation)) {
+      return parts.map(part => vietnamese[part]).join(' / ')
+    }
+  }
+  return key
+}
+
 export function t(key: string, values: Record<string, string | number> = {}) {
-  const message = locale.value === 'vi-VN' ? vietnamese[key] ?? key : key
+  const message = translateKey(key)
   return message.replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? `{${name}}`))
 }
 

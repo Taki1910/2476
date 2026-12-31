@@ -55,7 +55,7 @@ Real product names, SKU-level sizes/colors, publication state, effective price v
 
 - Server truth over client calculation.
 - Honest product evidence over invented richness.
-- Product, variant, availability, then price: preserve that decision hierarchy.
+- Product, variant, availability, then authoritative price: show reference starting price or range on load, then confirm exact variant price once an available color and size are selected.
 - Explicit failure and expiry states are part of the product, not edge-case decoration.
 - Browse/quote never mutate inventory; checkout reservation does, atomically.
 

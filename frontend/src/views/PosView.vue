@@ -328,7 +328,7 @@ onMounted(load)
       <p v-if="error" class="pos-notice" role="status">{{ messageLabel(error) }}</p>
       <div class="pos-workbench">
         <section class="sale-station" aria-labelledby="sale-title">
-          <div class="station-heading"><h2 id="sale-title">{{ t('Find the pair') }}</h2><span>{{ t('Quantity') }} 1</span></div>
+          <div class="station-heading"><h2 id="sale-title">{{ t('Find the pair') }}</h2><span>{{ t('Fixed: 1 pair / sale') }}</span></div>
           <template v-if="!receipt">
             <div class="lookup-modes" role="group" :aria-label="t('Lookup mode')">
               <button type="button" :aria-pressed="lookupMode === 'scan'" @click="setLookupMode('scan')">{{ t('Scan barcode') }}</button>

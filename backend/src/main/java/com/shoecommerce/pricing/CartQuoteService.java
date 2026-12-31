@@ -248,8 +248,10 @@ public class CartQuoteService {
     public record LineRequest(@NotNull UUID variantId, @Positive @Max(10) long quantity) { }
     public record LineView(UUID variantId, String productName, String sku, String size, String color,
             UUID priceVersionId, long quantity, long unitPriceAmount, long totalAmount) { }
-    public record FulfillmentQuote(String type, String destinationProvinceCode, String destinationDistrictCode,
-            String destinationWardCode) { }
+    public record FulfillmentQuote(@jakarta.validation.constraints.Size(max = 32) String type,
+            @jakarta.validation.constraints.Size(max = 32) String destinationProvinceCode,
+            @jakarta.validation.constraints.Size(max = 32) String destinationDistrictCode,
+            @jakarta.validation.constraints.Size(max = 32) String destinationWardCode) { }
     public record DeliveryDays(int min, int max) {
         static DeliveryDays forZone(String zone) {
             return switch (zone) {

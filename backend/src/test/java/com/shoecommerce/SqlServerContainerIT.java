@@ -23,7 +23,7 @@ class SqlServerContainerIT {
 
     @Container
     static final MSSQLServerContainer SQL_SERVER = new MSSQLServerContainer(
-            "mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04")
+            "mcr.microsoft.com/mssql/server:2025-latest")
             .acceptLicense();
 
     @DynamicPropertySource

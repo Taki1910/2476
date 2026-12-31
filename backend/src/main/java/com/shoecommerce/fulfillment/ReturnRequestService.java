@@ -111,7 +111,12 @@ public class ReturnRequestService {
 
     @Transactional(readOnly = true)
     public ReturnPage listOwn(SessionPrincipal actor, UUID orderId, int page, int size) {
-        return queries.list(actor, orderId, page, size, Access.CUSTOMER, null);
+        return listOwn(actor, orderId, page, size, null);
+    }
+
+    @Transactional(readOnly = true)
+    public ReturnPage listOwn(SessionPrincipal actor, UUID orderId, int page, int size, UUID focus) {
+        return queries.list(actor, orderId, page, size, Access.CUSTOMER, focus);
     }
 
     @Transactional(readOnly = true)

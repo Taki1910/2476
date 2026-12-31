@@ -88,6 +88,23 @@ styling:
     timeout: ${STYLING_AI_TIMEOUT:PT10S}
     deepseek-disable-thinking: ${STYLING_AI_DEEPSEEK_DISABLE_THINKING:false}
 
+gemini:
+  embedding:
+    enabled: ${GEMINI_EMBEDDING_ENABLED:false}
+    api-key: ${GEMINI_API_KEY:}
+    base-url: ${GEMINI_API_BASE_URL:https://generativelanguage.googleapis.com/v1beta}
+    model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-2}
+    dimension: 768
+    timeout: ${GEMINI_EMBEDDING_TIMEOUT:PT10S}
+    max-retries: ${GEMINI_EMBEDDING_MAX_RETRIES:2}
+  tagging:
+    enabled: ${GEMINI_TAGGING_ENABLED:false}
+    api-key: ${GEMINI_API_KEY:}
+    base-url: ${GEMINI_TAGGING_BASE_URL:https://generativelanguage.googleapis.com/v1beta}
+    model: ${GEMINI_TAGGING_MODEL:gemini-3.8-flash}
+    timeout: ${GEMINI_TAGGING_TIMEOUT:PT25S}
+    max-retries: ${GEMINI_TAGGING_MAX_RETRIES:2}
+
 logging:
   pattern:
     level: "%5p [correlationId:%X{correlationId:-}]"

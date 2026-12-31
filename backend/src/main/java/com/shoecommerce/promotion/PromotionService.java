@@ -190,31 +190,39 @@ public class PromotionService {
 
     private Map<UUID,UsageMetrics> usage(Set<UUID> familyIds){
         if(familyIds.isEmpty())return Map.of();
-        String markers=String.join(",",Collections.nCopies(familyIds.size(),"?"));
-        return jdbc.query("""
-          WITH claim_stats AS (
-            SELECT promotion_family_public_id family_id,
-              SUM(CASE WHEN status='CLAIMED' THEN 1 ELSE 0 END) claimed,
-              SUM(CASE WHEN status='REVOKED' THEN 1 ELSE 0 END) revoked
-            FROM voucher_claim GROUP BY promotion_family_public_id
-          ), redemption_stats AS (
-            SELECT p.family_public_id family_id,
-              SUM(CASE WHEN r.status='RESERVED' THEN 1 ELSE 0 END) reserved,
-              SUM(CASE WHEN r.status='REDEEMED' THEN 1 ELSE 0 END) redeemed,
-              SUM(CASE WHEN r.status='RELEASED' THEN 1 ELSE 0 END) released
-            FROM promotion_redemption r JOIN promotion p ON p.public_id=r.promotion_revision_public_id GROUP BY p.family_public_id
-          ), paid_adjustments AS (
-            SELECT a.promotion_family_public_id family_id,a.order_public_id,CASE WHEN a.layer='SHIPPING' THEN a.applied_amount ELSE 0 END amount
-            FROM commerce_order_adjustment a JOIN commerce_order o ON o.public_id=a.order_public_id AND o.status='PAID'
-            UNION ALL
-            SELECT a.promotion_family_public_id,o.public_id,a.applied_amount
-            FROM commerce_order_item_adjustment a JOIN commerce_order_item i ON i.public_id=a.order_item_public_id JOIN commerce_order o ON o.id=i.order_id AND o.status='PAID'
-          ), paid_stats AS (
-            SELECT family_id,COUNT_BIG(DISTINCT order_public_id) paid_orders,SUM(amount) discount_granted FROM paid_adjustments GROUP BY family_id
-          )
-          SELECT f.public_id,COALESCE(c.claimed,0),COALESCE(c.revoked,0),COALESCE(r.reserved,0),COALESCE(r.redeemed,0),COALESCE(r.released,0),COALESCE(p.paid_orders,0),COALESCE(p.discount_granted,0)
-          FROM promotion_family f LEFT JOIN claim_stats c ON c.family_id=f.public_id LEFT JOIN redemption_stats r ON r.family_id=f.public_id LEFT JOIN paid_stats p ON p.family_id=f.public_id
-          WHERE f.public_id IN ("""+markers+")",rs->{Map<UUID,UsageMetrics> result=new HashMap<>();while(rs.next())result.put(rs.getObject(1,UUID.class),new UsageMetrics(rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5),rs.getLong(6),rs.getLong(7),rs.getLong(8)));return result;},familyIds.toArray());
+        List<UUID> all=List.copyOf(familyIds);
+        Map<UUID,UsageMetrics> merged=new HashMap<>();
+        int batchSize=500;
+        for(int start=0;start<all.size();start+=batchSize){
+            List<UUID> batch=all.subList(start,Math.min(start+batchSize,all.size()));
+            String markers=String.join(",",Collections.nCopies(batch.size(),"?"));
+            Map<UUID,UsageMetrics> chunk=jdbc.query("""
+              WITH claim_stats AS (
+                SELECT promotion_family_public_id family_id,
+                  SUM(CASE WHEN status='CLAIMED' THEN 1 ELSE 0 END) claimed,
+                  SUM(CASE WHEN status='REVOKED' THEN 1 ELSE 0 END) revoked
+                FROM voucher_claim GROUP BY promotion_family_public_id
+              ), redemption_stats AS (
+                SELECT p.family_public_id family_id,
+                  SUM(CASE WHEN r.status='RESERVED' THEN 1 ELSE 0 END) reserved,
+                  SUM(CASE WHEN r.status='REDEEMED' THEN 1 ELSE 0 END) redeemed,
+                  SUM(CASE WHEN r.status='RELEASED' THEN 1 ELSE 0 END) released
+                FROM promotion_redemption r JOIN promotion p ON p.public_id=r.promotion_revision_public_id GROUP BY p.family_public_id
+              ), paid_adjustments AS (
+                SELECT a.promotion_family_public_id family_id,a.order_public_id,CASE WHEN a.layer='SHIPPING' THEN a.applied_amount ELSE 0 END amount
+                FROM commerce_order_adjustment a JOIN commerce_order o ON o.public_id=a.order_public_id AND o.status='PAID'
+                UNION ALL
+                SELECT a.promotion_family_public_id,o.public_id,a.applied_amount
+                FROM commerce_order_item_adjustment a JOIN commerce_order_item i ON i.public_id=a.order_item_public_id JOIN commerce_order o ON o.id=i.order_id AND o.status='PAID'
+              ), paid_stats AS (
+                SELECT family_id,COUNT_BIG(DISTINCT order_public_id) paid_orders,SUM(amount) discount_granted FROM paid_adjustments GROUP BY family_id
+              )
+              SELECT f.public_id,COALESCE(c.claimed,0),COALESCE(c.revoked,0),COALESCE(r.reserved,0),COALESCE(r.redeemed,0),COALESCE(r.released,0),COALESCE(p.paid_orders,0),COALESCE(p.discount_granted,0)
+              FROM promotion_family f LEFT JOIN claim_stats c ON c.family_id=f.public_id LEFT JOIN redemption_stats r ON r.family_id=f.public_id LEFT JOIN paid_stats p ON p.family_id=f.public_id
+              WHERE f.public_id IN ("""+markers+")",rs->{Map<UUID,UsageMetrics> result=new HashMap<>();while(rs.next())result.put(rs.getObject(1,UUID.class),new UsageMetrics(rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getLong(5),rs.getLong(6),rs.getLong(7),rs.getLong(8)));return result;},batch.toArray());
+            if(chunk!=null)merged.putAll(chunk);
+        }
+        return merged;
     }
 
     @Transactional(isolation=Isolation.SERIALIZABLE)
@@ -269,7 +277,7 @@ public class PromotionService {
     public RuleView publish(SessionPrincipal actor,UUID id,UUID expectedPublishedRevisionId) {
         authorization.requirePermission(actor,PermissionCode.PROMOTION_MANAGE); RuleView observed=rule(id);lockFamily(observed.familyId());
         List<UUID> locked=jdbc.queryForList("SELECT public_id FROM promotion WITH (UPDLOCK,HOLDLOCK) WHERE family_public_id=? ORDER BY public_id",UUID.class,observed.familyId());
-        if(!locked.contains(id))throw new IllegalArgumentException("Promotion not found");
+        if(!locked.contains(id))throw new ResourceNotFoundException("PROMOTION_NOT_FOUND","Promotion not found.");
         RuleView target=rule(id);if(!"DRAFT".equals(target.status()))throw new BusinessConflictException("PROMOTION_REVISION_NOT_DRAFT","Only a draft promotion revision can be published.");
         UUID current=jdbc.query("SELECT public_id FROM promotion WHERE family_public_id=? AND status='PUBLISHED'",rs->rs.next()?rs.getObject(1,UUID.class):null,target.familyId());
         if(!Objects.equals(expectedPublishedRevisionId,current))throw new BusinessConflictException("PROMOTION_PUBLICATION_CONFLICT","The published revision changed. Refresh and try again.");
@@ -596,7 +604,7 @@ public class PromotionService {
         applied_amount,priority,qualifying_quantity,buy_quantity,applied_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       """,UUID.randomUUID(),item,parent,a.familyId(),a.revisionId(),a.revision(),a.name(),a.type(),layer,a.base(),a.percentage(),a.fixed(),amount,a.priority(),a.qualifyingQuantity(),a.buyQuantity(),utc(a.appliedAt()));}
     private Adjustment adjustment(java.sql.ResultSet rs)throws java.sql.SQLException{return new Adjustment(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getObject(3,UUID.class),rs.getInt(4),rs.getString(5),rs.getString(6),rs.getString(7),rs.getLong(8),decimal(rs,9),number(rs,10),rs.getLong(11),rs.getInt(12),number(rs,13),number(rs,14),instant(rs,15),rs.getObject(16,UUID.class),rs.getString(17),rs.getString(18),rs.getObject(19,UUID.class));}
-    private RuleView rule(UUID id){return rulesRaw(id).stream().findFirst().orElseThrow(()->new IllegalArgumentException("Promotion not found"));}
+    private RuleView rule(UUID id){return rulesRaw(id).stream().findFirst().orElseThrow(()->new ResourceNotFoundException("PROMOTION_NOT_FOUND","Promotion not found."));}
     private List<RuleView> rulesRaw(UUID id){return jdbc.query("SELECT p.public_id,p.family_public_id,revision_number,name,status,layer,effect_type,percentage_value,fixed_amount,minimum_spend_amount,buy_quantity,global_usage_limit,per_customer_usage_limit,priority,valid_from,valid_to,customer_summary,customer_terms,f.acquisition_mode,f.normalized_code,f.is_publicly_discoverable FROM promotion p JOIN promotion_family f ON f.public_id=p.family_public_id WHERE p.public_id=?",(rs,row)->new RuleView(rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getInt(3),rs.getString(4),rs.getString(5),rs.getString(6),rs.getString(7),decimal(rs,8),number(rs,9),number(rs,10),number(rs,11),number(rs,12),number(rs,13),rs.getInt(14),instant(rs,15),instant(rs,16),rs.getString(17),rs.getString(18),scopes(id),rs.getString(19),rs.getString(20),rs.getBoolean(21)),id);}
     private Set<UUID> scopes(UUID id){return new LinkedHashSet<>(jdbc.queryForList("SELECT product_public_id FROM promotion_product_scope WHERE promotion_id=(SELECT id FROM promotion WHERE public_id=?) ORDER BY product_public_id",UUID.class,id));}
     private void replaceScopes(UUID id,Set<UUID> products){jdbc.update("DELETE FROM promotion_product_scope WHERE promotion_id=(SELECT id FROM promotion WHERE public_id=?)",id);for(UUID product:products)jdbc.update("INSERT INTO promotion_product_scope(promotion_id,product_public_id) SELECT id,? FROM promotion WHERE public_id=?",product,id);}
