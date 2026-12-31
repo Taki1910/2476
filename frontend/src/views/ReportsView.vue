@@ -50,13 +50,15 @@ const exceptions = computed(() => exceptionLedger.value?.entries.filter(entry =>
 const financialEntries = computed(() => reconciliation.value?.entries.filter(entry => !entry.exception) ?? [])
 const hasReports = computed(() => Boolean(net.value && products.value && inventory.value && reconciliation.value && exceptionLedger.value))
 const lowStock = computed(() => inventory.value?.lowStockCount ?? inventory.value?.rows.filter(row => row.available <= 2).length ?? 0)
-const inclusiveEndDate = computed(() => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(filters.toDate)) return ''
-  const date = new Date(`${filters.toDate}T00:00:00Z`)
+function shiftIsoDate(isoDate: string, days: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return ''
+  const date = new Date(`${isoDate}T00:00:00Z`)
   if (Number.isNaN(date.getTime())) return ''
-  date.setUTCDate(date.getUTCDate() - 1)
+  date.setUTCDate(date.getUTCDate() + days)
   return date.toISOString().slice(0, 10)
-})
+}
+const inclusiveEndDate = computed(() => filters.toDate)
+const exclusiveToDate = computed(() => shiftIsoDate(filters.toDate, 1))
 const orderCode = (id: string) => /^[0-9a-f]{8}-/i.test(id) ? `SC-${id.slice(0, 8).toUpperCase()}` : id
 function csvCell(value: unknown) {
   const text = String(value ?? '')
@@ -92,16 +94,21 @@ async function refresh(pages: Partial<Record<PagedReport, number>> = {}) {
   const request = ++generation
   clearReports()
   if (!filters.locationId || !filters.fromDate || !filters.toDate) return
-  if (filters.fromDate >= filters.toDate) {
-    state.error = t('From date must be before the exclusive to date.')
+  if (filters.fromDate > filters.toDate) {
+    state.error = t('Start date must be on or before end date.')
+    return
+  }
+  const apiToDate = exclusiveToDate.value
+  if (!apiToDate) {
+    state.error = t('Start date must be on or before end date.')
     return
   }
   state.refreshing = true
   state.error = ''
   try {
     const [nextNet, nextProducts, nextInventory, nextReconciliation, nextExceptions] = await Promise.all([
-      operationsApi.netSales(filters.fromDate, filters.toDate, filters.locationId),
-      operationsApi.productSales(filters.fromDate, filters.toDate, filters.locationId),
+      operationsApi.netSales(filters.fromDate, apiToDate, filters.locationId),
+      operationsApi.productSales(filters.fromDate, apiToDate, filters.locationId),
       operationsApi.inventoryReport(filters.locationId, filters.sku.trim(), { page: pages.inventory ?? 0, size: pageSize }),
       fetchReconciliationPage(pages.reconciliation ?? 0, false),
       fetchReconciliationPage(pages.exceptions ?? 0, true),
@@ -121,7 +128,7 @@ async function refresh(pages: Partial<Record<PagedReport, number>> = {}) {
 }
 
 function fetchReconciliationPage(page: number, exceptionsOnly: boolean) {
-  return operationsApi.reconciliation(filters.fromDate, filters.toDate, filters.locationId,
+  return operationsApi.reconciliation(filters.fromDate, exclusiveToDate.value, filters.locationId,
     exceptionsOnly ? { page, size: pageSize, exceptionsOnly } : { page, size: pageSize })
 }
 
@@ -163,7 +170,8 @@ async function loadScope() {
     scope.value = await operationsApi.reportScope()
     if (!active) return
     filters.fromDate = scope.value.defaultFromDate
-    filters.toDate = scope.value.defaultToDate
+    const priorDay = shiftIsoDate(scope.value.defaultToDate, -1)
+    filters.toDate = priorDay && priorDay >= scope.value.defaultFromDate ? priorDay : scope.value.defaultToDate
     filters.locationId = scope.value.locations[0]?.locationId ?? ''
     if (filters.locationId) await refresh()
   } catch (error) {
@@ -272,9 +280,8 @@ async function reconcileEntry(entry: ReconciliationEntry) {
           <input id="report-from" v-model="filters.fromDate" type="date" required>
         </div>
         <div class="report-field">
-          <label for="report-to">{{ t('End date') }} <span>{{ t('(not included)') }}</span></label>
+          <label for="report-to">{{ t('End date') }} <span>{{ t('(included)') }}</span></label>
           <input id="report-to" v-model="filters.toDate" type="date" required>
-          <small v-if="inclusiveEndDate" class="field-help">{{ t('Includes sales through {date}', { date: inclusiveEndDate }) }}</small>
         </div>
         <div class="report-field">
           <label for="report-sku">{{ t('Inventory SKU') }} <span>{{ t('(optional)') }}</span></label>
@@ -294,9 +301,9 @@ async function reconcileEntry(entry: ReconciliationEntry) {
       <div v-if="hasReports" :aria-busy="state.refreshing">
         <aside class="report-scope" :aria-label="t('Report scope and freshness')">
           <p><strong>{{ t(location?.branchName ?? '') }}</strong> / {{ t(location?.locationName ?? '') }}</p>
-          <p><span>{{ t('Business time') }}</span> {{ net?.context.businessTimezone }} · [{{ formatDateTime(net!.context.from!) }}, {{ formatDateTime(net!.context.to!) }})</p>
+          <p><span>{{ t('Business time') }}</span> {{ net?.context.businessTimezone }} · {{ filters.fromDate === inclusiveEndDate ? filters.fromDate : `${filters.fromDate} – ${inclusiveEndDate}` }}</p>
           <p><span>{{ t('As of') }}</span> {{ formatDateTime(net!.context.asOf) }}</p>
-          <button class="text-button" type="button" @click="exportCsv">{{ t('Export CSV') }}</button>
+          <button class="secondary-button report-export-button" type="button" @click="exportCsv">{{ t('Export CSV') }}</button>
         </aside>
 
         <dl class="report-overview" :aria-label="t('Reporting summary')">
@@ -306,6 +313,14 @@ async function reconcileEntry(entry: ReconciliationEntry) {
           <div><dt>{{ t('Low / zero stock') }}</dt><dd>{{ lowStock }}</dd></div>
           <div :data-alert="net!.exceptionCount > 0"><dt>{{ t('Reconciliation') }}</dt><dd>{{ net!.exceptionCount }}</dd></div>
         </dl>
+
+        <div v-if="net!.exceptionCount > 0" class="report-exception-banner" role="alert">
+          <p>
+            <strong>{{ t('{count} transactions require reconciliation review', { count: net!.exceptionCount }) }}</strong>
+            <span>{{ t('{amount} excluded from net sales until settled.', { amount: formatVnd(net!.exceptionAmount) }) }}</span>
+          </p>
+          <a class="secondary-button" href="#exceptions">{{ t('Review exceptions') }} →</a>
+        </div>
 
         <nav class="report-index" :aria-label="t('Report sections')">
           <a href="#net-sales">01 {{ t('Revenue overview') }}</a><a href="#product-sales">02 {{ t('Revenue by product') }}</a><a href="#inventory">03 {{ t('Current inventory') }}</a><a href="#reconciliation">04 {{ t('Payment reconciliation') }}</a><a href="#exceptions">05 {{ t('Transactions requiring review') }}</a>
@@ -330,9 +345,9 @@ async function reconcileEntry(entry: ReconciliationEntry) {
           </div>
           <p class="report-note">{{ t('Settled receipts {gross}. Financial exceptions: {count}, worth {amount}, excluded from the equation.', { gross: formatVnd(net!.grossSales), count: net!.exceptionCount, amount: formatVnd(net!.exceptionAmount) }) }}</p>
           <div class="report-table-wrap" tabindex="0" :aria-label="t('Merchandise and shipping breakdown')">
-            <table class="responsive-report-table">
+            <table class="report-breakdown-table">
               <thead><tr><th>{{ t('Merchandise and shipping breakdown') }}</th><th class="number">VND</th></tr></thead>
-              <tbody><tr v-for="[label, amount] in breakdown" :key="label"><th scope="row">{{ t(label) }}</th><td class="number">{{ formatVnd(amount) }}</td></tr></tbody>
+              <tbody><tr v-for="[label, amount] in breakdown" :key="label"><th scope="row" :data-label="t('Merchandise and shipping breakdown')">{{ t(label) }}</th><td class="number" data-label="VND">{{ formatVnd(amount) }}</td></tr></tbody>
             </table>
           </div>
           <p v-if="net!.unallocatedLegacyVoids !== '0'" class="report-note" role="status">{{ t('Legacy reversals are not assigned to products. Review the legacy amount when reconciling product totals.') }}</p>

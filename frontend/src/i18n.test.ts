@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import './operations-ui'
 import i18nSource from './i18n.ts?raw'
 import operationsUiSource from './operations-ui.ts?raw'
+import { displayCategory } from './format'
 import { commerceCount, locale, messageLabel, setLocale, t } from './i18n'
 import { loginDestination, safeReturnTo } from './session'
 
@@ -182,5 +183,40 @@ describe('locale and return-route rules', () => {
     for (const key of keys) {
       expect(t(key)).not.toBe(key)
     }
+  })
+
+  it('distinguishes public Store from Storefront management in Vietnamese', () => {
+    setLocale('vi-VN')
+    expect(t('Store')).toBe('Cửa hàng')
+    expect(t('Storefront')).toBe('Quản lý mặt tiền')
+    expect(t('Store')).not.toBe(t('Storefront'))
+    expect(t('This management workspace is optimized for desktop or landscape tablet. Scroll tables horizontally on narrow screens.'))
+      .not.toBe('This management workspace is optimized for desktop or landscape tablet. Scroll tables horizontally on narrow screens.')
+    for (const key of [
+      'Start date must be on or before end date.',
+      '{count} transactions require reconciliation review',
+      '{amount} excluded from net sales until settled.',
+      'Review exceptions',
+    ]) {
+      expect(t(key)).not.toBe(key)
+      expect(t(key)).not.toContain('—')
+    }
+  })
+
+  it('refines Vietnamese fit copy, shortens size-help links, translates compound colors, and unifies customer categories', () => {
+    setLocale('vi-VN')
+    expect(t('Narrow')).toBe('Bề ngang hẹp')
+    expect(t('Regular')).toBe('Bề ngang tiêu chuẩn')
+    expect(t('Wide')).toBe('Bề ngang rộng')
+    expect(t('View the size and fit guide')).toBe('Bảng quy đổi size')
+    expect(t('Find my size')).toBe('Gợi ý theo cỡ chân')
+    expect(t('White / Burgundy')).toBe('Trắng / Đỏ đô')
+    expect(t('White / UnknownToken')).toBe('White / UnknownToken')
+
+    expect(displayCategory('Canvas')).toBe('Everyday')
+    expect(displayCategory('Lifestyle')).toBe('Everyday')
+    expect(displayCategory('Smart Casual')).toBe('Everyday')
+    expect(displayCategory('Running')).toBe('Running')
+    expect(displayCategory(null)).toBe('')
   })
 })

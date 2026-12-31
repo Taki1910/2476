@@ -21,6 +21,29 @@ const routeViewKey = computed(() => {
     ? `${account}:${String(route.name)}:${String(route.params.id)}`
     : account
 })
+const SURFACE_STYLE_KEY = 'shoe-commerce:surface-style'
+const surfaceMode = computed<'operations' | 'storefront'>(() => route.path.startsWith('/operations/') ? 'operations' : 'storefront')
+const isBackOffice = computed(() =>
+  route.path.startsWith('/operations/')
+  && !route.path.startsWith('/operations/pos')
+  && !route.path.startsWith('/operations/fulfillments'),
+)
+const surfaceStyle = computed(() => {
+  if (surfaceMode.value !== 'storefront') return ''
+  const queryStyle = typeof route.query.style === 'string' ? route.query.style.toLowerCase() : ''
+  if (queryStyle === 'proof') {
+    try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(SURFACE_STYLE_KEY, 'proof') } catch { /* Storage optional. */ }
+    return 'proof'
+  }
+  if (queryStyle === 'default' || queryStyle === 'soft') {
+    try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(SURFACE_STYLE_KEY) } catch { /* Storage optional. */ }
+    return ''
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(SURFACE_STYLE_KEY) === 'proof') return 'proof'
+  } catch { /* Storage optional. */ }
+  return ''
+})
 let sessionChanges: BroadcastChannel | undefined
 const logoutBusy = ref(false)
 const logoutError = ref('')
@@ -97,7 +120,7 @@ onBeforeUnmount(() => {
 
 <template>
   <a class="skip-link" href="#main">{{ t('Skip to main content') }}</a>
-  <div class="app-shell">
+  <div class="app-shell" :data-surface="surfaceMode" :data-surface-style="surfaceStyle || undefined">
     <header class="site-header">
       <RouterLink class="logo" :to="session.account ? homeFor(session.account) : '/'" :aria-label="t('Shoe Commerce home')">
         <span aria-hidden="true">SC</span><strong>Shoe Commerce</strong>
@@ -142,6 +165,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <main id="main">
+      <p v-if="isBackOffice" class="backoffice-desktop-notice" role="note">{{ t('This management workspace is optimized for desktop or landscape tablet. Scroll tables horizontally on narrow screens.') }}</p>
       <p v-if="logoutError" class="form-error" role="alert">{{ messageLabel(logoutError) }}</p>
       <section v-if="session.unavailable" class="inline-state" role="alert">
         <h1>{{ t('Session service unavailable') }}</h1>

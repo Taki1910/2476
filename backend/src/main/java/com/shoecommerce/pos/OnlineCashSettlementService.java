@@ -54,7 +54,7 @@ public class OnlineCashSettlementService {
                         && s.register().location().branchPublicId().equals(facts.responsibleBranchId()))
                 .orElseThrow(() -> new ResourceNotFoundException("SHIFT_NOT_FOUND", "Shift not found."));
     }
-
+    
     public void collect(SessionPrincipal actor, CustomerOrder order, UUID shiftId, long amount) {
         var shift = requireShift(actor, order, shiftId);
         var location = shift.register().location();

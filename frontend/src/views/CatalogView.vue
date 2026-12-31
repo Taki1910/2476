@@ -6,7 +6,7 @@ import StorefrontHomepage from '../components/StorefrontHomepage.vue'
 import StorefrontIntentLinks from '../components/StorefrontIntentLinks.vue'
 import AiShoeSearchPanel from '../components/AiShoeSearchPanel.vue'
 import ProductPresentationSummary from '../components/ProductPresentationSummary.vue'
-import { errorCopy, formatPromotionBadge, formatSizeAvailability, formatVnd } from '../format'
+import { displayCategory, errorCopy, formatPromotionBadge, formatSizeAvailability, formatVnd } from '../format'
 import { locale, messageLabel, t } from '../i18n'
 import type { StorefrontHomepage as StorefrontHomepageModel } from '../merchandising'
 import { catalogScrollTicket, completeCatalogScrollRestore, prepareCatalogScrollRestore } from '../navigation'
@@ -52,7 +52,6 @@ const quickCategories = [
   { label: 'Everyday', query: 'daily', viQuery: 'hằng ngày' },
   { label: 'Trail', query: 'trail', viQuery: 'địa hình' },
   { label: 'Court', query: 'court', viQuery: 'court' },
-  { label: 'Lifestyle', query: 'lifestyle', viQuery: 'hằng ngày' },
   { label: 'Slip-on', query: 'slip-on', viQuery: 'slip on' },
 ] as const
 const occasionShortcuts = [
@@ -325,7 +324,7 @@ onMounted(async () => {
       <RouterLink class="campaign-hero-link" :to="campaignDestination(featuredCampaign)">
         <img :src="productListingImage(featuredCampaign.image)" alt="" width="640" height="480" :fetchpriority="activeCampaign === 0 ? 'high' : 'auto'" />
         <div class="campaign-hero-copy">
-          <h2>{{ t(featuredCampaign.name) }}</h2>
+          <h1>{{ t(featuredCampaign.name) }}</h1>
           <p>{{ t(featuredCampaign.description) }}</p>
           <span>{{ t('Explore collection') }} <span aria-hidden="true">→</span></span>
         </div>
@@ -352,10 +351,7 @@ onMounted(async () => {
     </div>
   </section>
 
-  <section v-if="!merchandisingLoading && !hasPublished" class="catalog-hero">
-    <div><h1>{{ t('Find the shoe') }}<br /><em>{{ t('for your day.') }}</em></h1></div>
-    <div><p>{{ t('Search by style, color, or use. Choose your size when you are ready.') }}</p><a class="storefront-section-cta" href="#catalog-heading">{{ t('Explore shoes') }}</a></div>
-  </section>
+  <h1 v-if="submittedQuery && !hasPublished" class="sr-only">{{ t('Shoe Commerce') }}</h1>
   <StorefrontIntentLinks v-if="!merchandisingLoading && !hasPublished" />
 
   <section class="catalog-section" aria-labelledby="catalog-heading">
@@ -381,7 +377,7 @@ onMounted(async () => {
       <div v-else-if="error" class="inline-state" role="alert"><h3>{{ t('Catalog unavailable') }}</h3><p>{{ messageLabel(error) }}</p><button class="text-button" type="button" @click="loadProducts()">{{ t('Try again') }}</button></div>
       <div v-else-if="submittedQuery && !products.length" class="discovery-recovery">
         <div class="inline-state" aria-live="polite"><h3>{{ t('No exact matches') }}</h3><p>{{ t('Try a broader product name, color, use, or price.') }}</p><div class="discovery-recovery-actions"><button class="text-button" type="button" @click="clearSearch">{{ t('Clear search') }}</button><RouterLink class="text-button" :to="{ path: '/', query: { view: 'all' }, hash: '#catalog-heading' }">{{ t('View all products') }}</RouterLink></div></div>
-        <template v-if="suggestions.length"><div class="section-heading suggestion-heading"><h3>{{ t('You might like') }}</h3><p>{{ suggestions.length }} {{ t(suggestions.length === 1 ? 'product' : 'products') }}</p></div><ul class="product-grid suggestion-grid"><li v-for="product in suggestions" :key="product.id"><RouterLink class="product-card" :to="productDestination(product.id)" :aria-label="`${t('View product')}: ${product.name}`"><div class="product-image"><img :src="productImage(product)" :alt="productImageAlt(product)" width="640" height="480" loading="lazy" @error="handleProductImageError" /><span v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount" class="product-promo-badge">{{ formatPromotionBadge(product.activePromotion) }}</span></div><div class="product-card-copy"><h3>{{ product.name }}</h3><div><strong><template v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount">{{ formatVnd(product.activePromotion.discountedFromAmount) }} <s class="price-original">{{ formatVnd(product.fromAmount) }}</s></template><template v-else>{{ formatVnd(product.fromAmount) }}</template></strong><span>{{ formatSizeAvailability(product) }}</span></div><p class="product-card-taxonomy">{{ product.category ? t(product.category) : product.collection ?? t('Available by size') }}</p><p v-if="productEvidence(product)" class="product-card-evidence">{{ productEvidence(product) }}</p><ProductPresentationSummary :presentation="product.presentation" compact /><p v-if="productFitNote(product)" class="product-card-fit-note">{{ productFitNote(product) }}</p></div></RouterLink><div class="product-card-footer"><button class="comparison-product-button" type="button" :aria-pressed="comparisonIds.includes(product.id)" @click="compare(product.id)">{{ t(comparisonIds.includes(product.id) ? 'Remove from comparison' : 'Compare') }}</button></div></li></ul></template>
+        <template v-if="suggestions.length"><div class="section-heading suggestion-heading"><h3>{{ t('You might like') }}</h3><p>{{ suggestions.length }} {{ t(suggestions.length === 1 ? 'product' : 'products') }}</p></div><ul class="product-grid suggestion-grid"><li v-for="product in suggestions" :key="product.id"><RouterLink class="product-card" :to="productDestination(product.id)" :aria-label="`${t('View product')}: ${product.name}`"><div class="product-image"><img :src="productImage(product)" :alt="productImageAlt(product)" width="640" height="480" loading="lazy" @error="handleProductImageError" /><span v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount" class="product-promo-badge">{{ formatPromotionBadge(product.activePromotion) }}</span></div><div class="product-card-copy"><h3>{{ product.name }}</h3><div><strong><template v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount">{{ formatVnd(product.activePromotion.discountedFromAmount) }} <s class="price-original">{{ formatVnd(product.fromAmount) }}</s></template><template v-else>{{ formatVnd(product.fromAmount) }}</template></strong><span>{{ formatSizeAvailability(product) }}</span></div><p class="product-card-taxonomy">{{ displayCategory(product.category) ? t(displayCategory(product.category)) : product.collection ?? t('Available by size') }}</p><p v-if="productEvidence(product)" class="product-card-evidence">{{ productEvidence(product) }}</p><ProductPresentationSummary :presentation="product.presentation" compact /><p v-if="productFitNote(product)" class="product-card-fit-note">{{ productFitNote(product) }}</p></div></RouterLink><div class="product-card-footer"><button class="comparison-product-button" type="button" :aria-pressed="comparisonIds.includes(product.id)" @click="compare(product.id)">{{ t(comparisonIds.includes(product.id) ? 'Remove from comparison' : 'Compare') }}</button></div></li></ul></template>
         <StorefrontIntentLinks v-else />
       </div>
       <div v-else-if="!products.length" class="inline-state"><h3>{{ t('No shoes available yet') }}</h3></div>
@@ -390,7 +386,7 @@ onMounted(async () => {
           <RouterLink class="product-card" :to="productDestination(product.id)" :aria-label="`${t('View product')}: ${product.name}`">
             <div class="product-image"><img :src="productImage(product)" :alt="productImageAlt(product)" width="640" height="480" loading="lazy" @error="handleProductImageError" /><span v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount" class="product-promo-badge">{{ formatPromotionBadge(product.activePromotion) }}</span></div>
             <div class="product-card-copy">
-              <h3>{{ product.name }}</h3><div><strong><template v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount">{{ formatVnd(product.activePromotion.discountedFromAmount) }} <s class="price-original">{{ formatVnd(product.fromAmount) }}</s></template><template v-else>{{ formatVnd(product.fromAmount) }}</template></strong><span>{{ formatSizeAvailability(product) }}</span></div><p class="product-card-taxonomy">{{ product.category ? t(product.category) : product.collection ?? t('Available by size') }}</p><p v-if="productEvidence(product)" class="product-card-evidence">{{ productEvidence(product) }}</p>
+              <h3>{{ product.name }}</h3><div><strong><template v-if="product.activePromotion && product.activePromotion.discountedFromAmount < product.fromAmount">{{ formatVnd(product.activePromotion.discountedFromAmount) }} <s class="price-original">{{ formatVnd(product.fromAmount) }}</s></template><template v-else>{{ formatVnd(product.fromAmount) }}</template></strong><span>{{ formatSizeAvailability(product) }}</span></div><p class="product-card-taxonomy">{{ displayCategory(product.category) ? t(displayCategory(product.category)) : product.collection ?? t('Available by size') }}</p><p v-if="productEvidence(product)" class="product-card-evidence">{{ productEvidence(product) }}</p>
               <ProductPresentationSummary :presentation="product.presentation" compact />
               <p v-if="productFitNote(product)" class="product-card-fit-note">{{ productFitNote(product) }}</p>
             </div>

@@ -1,0 +1,99 @@
+:root {
+  /* Layer 1: Non-negotiable palette & semantic tokens */
+  --ink: #191915;
+  --paper: #f2eee5;
+  --white: #fffdf8;
+  --accent: #e94770;
+  --accent-surface: #c72855;
+  --available: #1c6b43;
+  --available-on-dark: #8ff0b8;
+  --unavailable: #625d55;
+  --muted-ink: #625d55;
+  --muted-readable: var(--muted-ink);
+  --text-primary: var(--ink);
+  --text-secondary: #49443e;
+  --text-muted: var(--muted-readable);
+  --surface: var(--paper);
+  --surface-strong: var(--ink);
+  --line: #a69e90;
+  --border: #837b6f;
+  --focus: #0c61ff;
+  --danger: #a72424;
+  --error: var(--danger);
+  --warning: #774509;
+  --success: var(--available);
+  --disabled: #ded8cc;
+  --skeleton-base: #d8d1c5;
+  --surface-tint-success: #eaf5ee;
+  --surface-tint-warning: #fdf6ec;
+  --surface-tint-warning-strong: #f5e6cf;
+  --surface-tint-danger: #fdeeee;
+  --surface-tint-accent: #fdeff3;
+  --surface-tint-info: #edf4ff;
+
+  /* Layer 1: Typography scale (0.75rem hard readability floor) */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.35rem;
+  --text-2xl: clamp(1.5rem, 2.5vw, 2rem);
+  --text-h1-ops: clamp(1.85rem, 3.2vw, 2.6rem);
+  --text-h2-ops: clamp(1.25rem, 2vw, 1.65rem);
+  --text-h1-sf: clamp(2.4rem, 5vw, 4.5rem);
+  --text-display: clamp(3rem, 6.5vw, 5.75rem);
+
+  /* Layer 1: Line-height scale (Vietnamese diacritics safe) */
+  --leading-numeric: 0.88;
+  --leading-tight: 1.08;
+  --leading-snug: 1.25;
+  --leading-body: 1.5;
+
+  /* Layer 1: Spacing, layout & touch target */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-8: 3rem;
+  --space: clamp(1rem, 2.5vw, 2rem);
+  --container: 94rem;
+  --rail-pad: max(var(--space), calc((100% - var(--container)) / 2));
+  --target-min: 44px;
+
+  /* Layer 2 defaults (Proof Sheet 0px) */
+  --surface-radius-control: 0px;
+  --surface-radius-card: 0px;
+  --surface-border-strong: var(--ink);
+  --surface-border-subtle: var(--line);
+  --surface-h1-size: var(--text-h1-sf);
+}
+
+[data-surface='operations'] {
+  --surface-radius-control: 0px;
+  --surface-radius-card: 0px;
+  --surface-border-strong: var(--ink);
+  --surface-border-subtle: var(--line);
+  --surface-h1-size: var(--text-h1-ops);
+}
+
+[data-surface='storefront'] {
+  --paper: #f7f4ee;
+  --surface: var(--paper);
+  --surface-radius-control: 4px;
+  --surface-radius-card: 6px;
+  --surface-border-strong: #5a554d;
+  --surface-border-subtle: #cfc8bc;
+  --surface-h1-size: var(--text-h1-sf);
+}
+
+/* Opt-in square Proof Sheet comparison via ?style=proof (never affects Operations). */
+[data-surface='storefront'][data-surface-style='proof'] {
+  --paper: #f2eee5;
+  --surface: var(--paper);
+  --surface-radius-control: 0px;
+  --surface-radius-card: 0px;
+  --surface-border-strong: var(--ink);
+  --surface-border-subtle: var(--line);
+}

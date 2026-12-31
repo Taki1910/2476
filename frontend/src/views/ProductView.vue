@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, ApiError, type PickupBranch, type ProductDetail, type SizeOption, type Variant } from '../api'
 import { addToCart, cart, cartCount } from '../cart'
-import { errorCopy, formatPromotionBadge, formatVnd, previewDiscountedAmount } from '../format'
+import { displayCategory, errorCopy, formatPromotionBadge, formatVnd, previewDiscountedAmount } from '../format'
 import { messageLabel, t } from '../i18n'
 import { handleProductImageError, PRODUCT_IMAGE_PLACEHOLDER, productAlt, productDetailImage, productListingImage } from '../product-media'
 import { evidenceHighlights, evidenceValueLabel, productPositioning } from '../product-evidence'
@@ -80,7 +80,7 @@ const mainImageAlt = computed(() => !selectedMedia.value || mainImageUnavailable
   : productAlt(product.value?.name ?? '', selectedMedia.value.alt))
 const selectedColorOption = computed(() => product.value?.options.find(option => option.color === selectedColor.value))
 const requestedOption = computed(() => selectedColorOption.value?.sizes.find(option => option.size === requestedSize.value))
-const productTaxonomy = computed(() => [product.value?.category, product.value?.collection]
+const productTaxonomy = computed(() => [displayCategory(product.value?.category), product.value?.collection]
   .filter((value): value is string => Boolean(value)).map(value => t(value)).join(' · '))
 const productEvidence = computed(() => {
   const statement = productPositioning(product.value?.evidence)
@@ -356,13 +356,9 @@ onBeforeUnmount(() => {
               </template>
             </div>
             <div v-if="productEvidence" class="product-decision-evidence"><p>{{ productEvidence }}</p></div>
-            <div v-if="wearFeel.length" class="product-feel-strip" :aria-label="t('Wearing feel & build')">
-              <span class="product-feel-label">{{ t('Wearing feel & build') }}</span>
-              <ul><li v-for="note in wearFeel" :key="note">{{ note }}</li></ul>
-            </div>
           </header>
 
-          <section ref="selectionPanel" class="selection-panel" aria-labelledby="variant-heading">
+          <section class="selection-panel" aria-labelledby="variant-heading">
             <h2 id="variant-heading" ref="selectionHeading" tabindex="-1" class="sr-only">{{ t('Choose a color and size') }}</h2>
             <p v-if="fitSummary" class="product-size-evidence"><span>{{ t('Fit') }}</span> <strong>{{ fitSummary }}</strong></p>
             <p v-if="product.fitSupported === false" class="product-size-evidence">{{ t('This shoe model does not have a supported fit profile yet.') }}</p>
@@ -389,6 +385,13 @@ onBeforeUnmount(() => {
 
             <div class="product-add-panel">
               <div v-if="selected" class="selected-summary"><span>{{ t('Selected size') }}</span><strong>{{ t('Size') }} {{ selected.size }} · {{ t(selected.color) }}</strong></div>
+              <div v-if="cartMessage" class="cart-toast" role="status" aria-live="polite"><span>{{ t('Added {name} · In cart: {quantity}', cartMessage) }}</span><RouterLink to="/cart">{{ t('View cart') }}</RouterLink></div>
+              <p v-if="cartError" class="form-error" role="alert">{{ messageLabel(cartError) }}</p>
+              <p v-if="cart.storageError" class="form-error" role="alert">{{ t('Browser storage is unavailable. Your cart may not survive a refresh.') }}</p>
+              <div ref="selectionPanel" class="product-actions-primary">
+                <button class="primary-button quote-button" type="button" :disabled="added || !selected" @click="add">{{ t(!selectedColor ? 'Choose a color first' : !selected ? requestedSize ? 'Size unavailable' : 'Choose a size to add' : added ? 'Added to cart.' : 'Add to cart') }}</button>
+                <button class="secondary-button" type="button" :disabled="added || !selected" @click="buyNow">{{ t('Buy now') }}</button>
+              </div>
               <div class="purchase-assurance">
                 <p>{{ t('Review final price and availability in your cart, where you can choose pickup or delivery.') }}</p>
                 <ul class="purchase-assurance-list">
@@ -397,12 +400,9 @@ onBeforeUnmount(() => {
                   <li>{{ t('Cancel & full refund before dispatch or pickup') }}</li>
                 </ul>
               </div>
-              <div v-if="cartMessage" class="cart-toast" role="status" aria-live="polite"><span>{{ t('Added {name} · In cart: {quantity}', cartMessage) }}</span><RouterLink to="/cart">{{ t('View cart') }}</RouterLink></div>
-              <p v-if="cartError" class="form-error" role="alert">{{ messageLabel(cartError) }}</p>
-              <p v-if="cart.storageError" class="form-error" role="alert">{{ t('Browser storage is unavailable. Your cart may not survive a refresh.') }}</p>
-              <div class="product-actions-primary">
-                <button class="primary-button quote-button" type="button" :disabled="added || !selected" @click="add">{{ t(!selectedColor ? 'Choose a color first' : !selected ? requestedSize ? 'Size unavailable' : 'Choose a size to add' : added ? 'Added to cart.' : 'Add to cart') }}</button>
-                <button class="secondary-button" type="button" :disabled="added || !selected" @click="buyNow">{{ t('Buy now') }}</button>
+              <div v-if="wearFeel.length" class="product-feel-strip" :aria-label="t('Wearing feel & build')">
+                <span class="product-feel-label">{{ t('Wearing feel & build') }}</span>
+                <ul><li v-for="note in wearFeel" :key="note">{{ note }}</li></ul>
               </div>
               <section class="branch-stock" aria-labelledby="pickup-heading">
                 <strong id="pickup-heading">{{ t('Pickup by branch') }}</strong>

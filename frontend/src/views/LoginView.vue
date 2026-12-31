@@ -28,25 +28,29 @@ async function submit() {
 </script>
 
 <template>
-  <div class="login-shell">
-    <section class="login-intro">
-      <p class="brand-wordmark">SHOE<br />COMMERCE</p>
-      <h1>{{ t('Sign in') }}</h1>
-      <p>{{ t('You need to sign in to continue.') }}</p>
-    </section>
-    <form class="login-form" aria-labelledby="login-title" @submit.prevent="submit">
-      <h2 id="login-title">{{ t('Sign in') }}</h2>
-      <p v-if="route.query.reason === 'expired'" role="status">{{ t('Your session has ended. Sign in again to continue.') }}</p>
-      <label for="username">{{ t('Email or login') }}</label>
-      <input id="username" v-model="form.login" name="username" autocomplete="username" maxlength="254" required :aria-describedby="errorMessage ? 'login-error' : undefined" />
-      <label for="password">{{ t('Password') }}</label>
-      <div class="password-field">
-        <input id="password" v-model="form.password" name="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required :aria-describedby="errorMessage ? 'login-error' : undefined" />
-        <button type="button" class="password-toggle" :aria-pressed="showPassword" :aria-label="t(showPassword ? 'Hide password' : 'Show password')" @click="showPassword = !showPassword">{{ t(showPassword ? 'Hide' : 'Show') }}</button>
-      </div>
-      <p v-if="errorMessage" id="login-error" class="form-error" role="alert">{{ errorMessage }}</p>
-      <button class="primary-button" type="submit" :disabled="form.busy">{{ t(form.busy ? 'Signing in…' : 'Sign in') }}</button>
-      <p class="auth-alternate">{{ t('New to Shoe Commerce?') }} <RouterLink :to="{ path: '/register', query: { returnTo: safeReturnTo(route.query.returnTo) } }">{{ t('Register') }}</RouterLink></p>
-    </form>
+  <div class="auth-page">
+    <div class="login-shell">
+      <aside class="login-visual">
+        <img src="/products/court-classic-1200.webp" alt="" width="1200" height="900" class="login-visual-media" />
+        <div class="login-visual-caption">
+          <p class="login-visual-brand">Shoe Commerce</p>
+          <p>{{ t('You need to sign in to continue.') }}</p>
+        </div>
+      </aside>
+      <form class="login-form" aria-labelledby="login-title" @submit.prevent="submit">
+        <h1 id="login-title">{{ t('Sign in') }}</h1>
+        <p v-if="route.query.reason === 'expired'" class="auth-status" role="status">{{ t('Your session has ended. Sign in again to continue.') }}</p>
+        <label for="username">{{ t('Email or login') }}</label>
+        <input id="username" v-model="form.login" name="username" autocomplete="username" maxlength="254" required :aria-describedby="errorMessage ? 'login-error' : undefined" />
+        <label for="password">{{ t('Password') }}</label>
+        <div class="password-field">
+          <input id="password" v-model="form.password" name="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required :aria-describedby="errorMessage ? 'login-error' : undefined" />
+          <button type="button" class="password-toggle" :aria-pressed="showPassword" :aria-label="t(showPassword ? 'Hide password' : 'Show password')" @click="showPassword = !showPassword">{{ t(showPassword ? 'Hide' : 'Show') }}</button>
+        </div>
+        <p v-if="errorMessage" id="login-error" class="form-error" role="alert">{{ errorMessage }}</p>
+        <button class="primary-button" type="submit" :disabled="form.busy">{{ t(form.busy ? 'Signing in…' : 'Sign in') }}</button>
+        <p class="auth-alternate">{{ t('New to Shoe Commerce?') }} <RouterLink :to="{ path: '/register', query: { returnTo: safeReturnTo(route.query.returnTo) } }">{{ t('Register') }}</RouterLink></p>
+      </form>
+    </div>
   </div>
 </template>
