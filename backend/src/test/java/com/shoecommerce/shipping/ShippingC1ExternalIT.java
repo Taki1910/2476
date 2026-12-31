@@ -23,6 +23,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.identity.AccountUserDetailsService;
 import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.SessionPrincipal;
@@ -38,6 +39,7 @@ class ShippingC1ExternalIT {
     @Autowired PasswordEncoder encoder;
     @Autowired AccountUserDetailsService users;
     @Autowired AuthorizationPolicy authorization;
+    @Autowired AuditWriter audit;
     @Autowired PlatformTransactionManager transactionManager;
 
     @BeforeEach
@@ -138,7 +140,7 @@ class ShippingC1ExternalIT {
                     return super.update(sql, arguments);
                 }
             };
-            ShippingService invalidator = new ShippingService(delayedUpdate, authorization, Clock.systemUTC(), addresses);
+            ShippingService invalidator = new ShippingService(delayedUpdate, authorization, audit, Clock.systemUTC(), addresses);
             var transaction = new TransactionTemplate(transactionManager);
             assertThatThrownBy(() -> transaction.execute(status -> invalidator.transition(admin, revision, "INVALIDATED")))
                     .isInstanceOfSatisfying(BusinessConflictException.class,

@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.dao.DuplicateKeyException;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.shoecommerce.audit.AuditWriter;
 import com.shoecommerce.identity.AuthorizationPolicy;
 import com.shoecommerce.identity.PermissionCode;
 import com.shoecommerce.identity.SessionPrincipal;
@@ -22,13 +25,15 @@ import com.shoecommerce.platform.api.InvalidRequestException;
 
 @Service
 public class ShippingService {
+    private static final long MAX_FEE_AMOUNT = 100_000_000L;
     private final JdbcTemplate jdbc;
     private final AuthorizationPolicy authorization;
+    private final AuditWriter audit;
     private final Clock clock;
     private final AddressResolver addresses;
 
-    public ShippingService(JdbcTemplate jdbc, AuthorizationPolicy authorization, Clock clock, AddressResolver addresses) {
-        this.jdbc = jdbc; this.authorization = authorization; this.clock = clock; this.addresses = addresses;
+    public ShippingService(JdbcTemplate jdbc, AuthorizationPolicy authorization, AuditWriter audit, Clock clock, AddressResolver addresses) {
+        this.jdbc = jdbc; this.authorization = authorization; this.audit = audit; this.clock = clock; this.addresses = addresses;
     }
 
     @Transactional(readOnly = true)
@@ -113,6 +118,22 @@ public class ShippingService {
     public RuleView createDraft(SessionPrincipal actor, Draft request) {
         authorizeScope(actor, request.originScope(), request.originLocationId());
         validateDraft(request);
+        if (request.familyId() != null) {
+            record FamilyScope(String scope, UUID locationId) { }
+            List<FamilyScope> existing = jdbc.query(
+                    "SELECT TOP (1) origin_scope, origin_location_public_id FROM shipping_rate_rule WHERE family_public_id=?",
+                    (rs, row) -> new FamilyScope(rs.getString(1), rs.getObject(2, UUID.class)),
+                    request.familyId());
+            if (!existing.isEmpty()) {
+                FamilyScope owner = existing.getFirst();
+                authorizeScope(actor, owner.scope(), owner.locationId());
+                if (!Objects.equals(owner.scope(), request.originScope())
+                        || !Objects.equals(owner.locationId(), request.originLocationId())) {
+                    throw new BusinessConflictException("SHIPPING_RULE_FAMILY_SCOPE_MISMATCH",
+                            "Shipping rule family scope cannot be changed.");
+                }
+            }
+        }
         UUID publicId=UUID.randomUUID(), family=request.familyId()==null?UUID.randomUUID():request.familyId();
         int revision = request.revisionNumber()==null ? 1 : request.revisionNumber();
         UUID branchId=null;
@@ -128,6 +149,8 @@ public class ShippingService {
         } catch (DuplicateKeyException duplicate) {
             throw new BusinessConflictException("SHIPPING_RULE_REVISION_EXISTS", "This rule revision already exists.");
         }
+        audit.append(actor, "SHIPPING_RULE_CREATED", "SHIPPING_RATE_RULE", publicId, null, null,
+                Map.of("familyId", family, "revision", revision, "originScope", request.originScope()));
         return rule(publicId);
     }
 
@@ -148,6 +171,8 @@ public class ShippingService {
         if (updated != 1) {
             throw new BusinessConflictException("SHIPPING_RULE_IMMUTABLE", "Published shipping revisions are immutable.");
         }
+        audit.append(actor, "SHIPPING_RULE_EDITED", "SHIPPING_RATE_RULE", id, null, null,
+                Map.of("familyId", current.familyId(), "revision", current.revisionNumber(), "originScope", request.originScope()));
         return rule(id);
     }
 
@@ -174,6 +199,8 @@ public class ShippingService {
         if (updated != 1) {
             throw new BusinessConflictException("SHIPPING_RULE_IMMUTABLE", "Only draft revisions can be published.");
         }
+        audit.append(actor, "SHIPPING_RULE_PUBLISHED", "SHIPPING_RATE_RULE", id, null, null,
+                Map.of("familyId", draft.familyId(), "revision", draft.revisionNumber(), "originScope", draft.originScope()));
         return rule(id);
     }
 
@@ -189,6 +216,8 @@ public class ShippingService {
         if (updated != 1) {
             throw new BusinessConflictException("SHIPPING_RULE_TRANSITION", "This shipping-rule transition is not allowed.");
         }
+        audit.append(actor, "SHIPPING_RULE_" + target, "SHIPPING_RATE_RULE", id, null, null,
+                Map.of("familyId", current.familyId(), "revision", current.revisionNumber(), "originScope", current.originScope()));
         return rule(id);
     }
 
@@ -229,7 +258,7 @@ public class ShippingService {
         addresses.districts(province);
     }
     private void validateDestination(String province,String district) { addresses.wards(province,district); }
-    private void validateDraft(Draft r){if(r.districtCode()==null)validateProvince(r.provinceCode());else validateDestination(r.provinceCode(),r.districtCode());if(r.feeAmount()<0||r.priority()==null||r.validFrom()==null||
+    private void validateDraft(Draft r){if(r.districtCode()==null)validateProvince(r.provinceCode());else validateDestination(r.provinceCode(),r.districtCode());if(r.feeAmount()<0||r.feeAmount()>MAX_FEE_AMOUNT||(r.revisionNumber()!=null&&r.revisionNumber()<=0)||r.priority()==null||r.validFrom()==null||
       !("LOCATION".equals(r.originScope())||"GLOBAL".equals(r.originScope()))||!("LOCAL_CORE".equals(r.zoneCode())||"LOCAL_OUTER".equals(r.zoneCode())||"INTER_PROVINCE".equals(r.zoneCode()))||
       (r.validTo()!=null&&!r.validTo().isAfter(r.validFrom()))) throw new InvalidRequestException("INVALID_SHIPPING_RULE","Shipping rule is invalid.");}
 

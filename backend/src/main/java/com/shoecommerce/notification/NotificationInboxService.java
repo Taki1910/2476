@@ -21,6 +21,7 @@ import com.shoecommerce.platform.api.ResourceNotFoundException;
 @Service
 public class NotificationInboxService {
     private static final int MAX_PAGE_SIZE = 50;
+    private static final int MAX_PAGE_NUMBER = 100_000;
 
     private final JdbcTemplate jdbc;
     private final AuthorizationPolicy authorization;
@@ -35,11 +36,11 @@ public class NotificationInboxService {
     @Transactional(readOnly = true)
     public NotificationPage page(SessionPrincipal actor, int page, int size) {
         authorization.requirePermission(actor, PermissionCode.ORDER_PLACE);
-        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+        if (page < 0 || page > MAX_PAGE_NUMBER || size < 1 || size > MAX_PAGE_SIZE) {
             throw new InvalidRequestException("INVALID_NOTIFICATION_PAGE",
-                    "Page must be non-negative and size must be between 1 and 50.");
+                    "Page must be between 0 and 100000 and size must be between 1 and 50.");
         }
-        int offset = page * size;
+        long offset = (long) page * size;
         List<OrderNotificationView> rows = jdbc.query("""
                 SELECT public_id, order_public_id, event_type, created_at, read_at
                 FROM notification_delivery

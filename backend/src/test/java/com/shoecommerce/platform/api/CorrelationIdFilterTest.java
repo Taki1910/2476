@@ -6,6 +6,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -39,5 +41,12 @@ class CorrelationIdFilterTest {
         assertThat(response.getHeader(CorrelationIdFilter.HEADER_NAME))
                 .isNotBlank()
                 .isNotEqualTo("contains spaces");
+    }
+
+    @Test
+    void runsBeforeSpringSecurityFilterChain() {
+        Order order = CorrelationIdFilter.class.getAnnotation(Order.class);
+        assertThat(order).isNotNull();
+        assertThat(order.value()).isEqualTo(Ordered.HIGHEST_PRECEDENCE);
     }
 }
