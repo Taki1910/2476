@@ -24,6 +24,7 @@ export type ReindexSummary = {
   indexedImage: number
   skipped: number
   failed: number
+  imageWarnings?: string[]
 }
 
 type CsrfToken = {

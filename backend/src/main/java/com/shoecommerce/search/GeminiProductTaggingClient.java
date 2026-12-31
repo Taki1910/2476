@@ -21,15 +21,11 @@ import java.util.Map;
 @EnableConfigurationProperties(GeminiTaggingProperties.class)
 public class GeminiProductTaggingClient implements ProductTaggingClient {
 
-    private static final String TAGGING_PROMPT = """
-            Bạn là trợ lý quản lý danh mục cửa hàng giày. Hãy quan sát ảnh đôi giày và đề xuất metadata ngắn gọn, trung thực bằng tiếng Việt:
-            - suggestedName: tên gợi ý ngắn gọn cho mẫu giày (tối đa 80 ký tự).
-            - suggestedCategory: một nhóm danh mục ngắn (ví dụ: Running, Everyday, Trail, Court, Slip-on).
-            - suggestedStyle: kiểu dáng nổi bật (ví dụ: cổ thấp, thể thao tối giản, đế chunky).
-            - suggestedColors: danh sách tối đa 3 màu chính nhìn thấy rõ.
-            - suggestedDescription: mô tả ngắn 1-2 câu bằng tiếng Việt, không bịa chất liệu hay công nghệ không thấy trong ảnh.
-            Chỉ trả về JSON theo đúng schema.
-            """;
+    private static final String TAGGING_PROMPT =
+            "Quan sát ảnh đôi giày và trả về JSON gợi ý bằng tiếng Việt gồm: suggestedName (tối đa 80 ký tự), "
+                    + "suggestedCategory (Running, Everyday, Trail, Court hoặc Slip-on), "
+                    + "suggestedStyle (kiểu dáng ngắn gọn), suggestedColors (mảng tối đa 3 màu thấy rõ), "
+                    + "suggestedDescription (1-2 câu trung thực, không bịa chất liệu/công nghệ không thấy trong ảnh).";
 
     private static final Map<String, Object> RESPONSE_SCHEMA = Map.of(
             "type", "OBJECT",
@@ -78,6 +74,7 @@ public class GeminiProductTaggingClient implements ProductTaggingClient {
                                         "data", Base64.getEncoder().encodeToString(image)))))),
                 "generationConfig", Map.of(
                         "responseMimeType", "application/json",
+                        "thinkingConfig", Map.of("thinkingLevel", "low"),
                         "responseSchema", RESPONSE_SCHEMA));
 
         String rawJson = callGenerateContent(body);

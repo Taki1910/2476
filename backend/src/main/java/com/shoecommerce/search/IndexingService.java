@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -68,6 +69,7 @@ public class IndexingService {
         int indexedImage = 0;
         int skipped = 0;
         int failed = 0;
+        List<String> imageWarnings = new ArrayList<>();
         String model = embeddingClient.modelName();
 
         for (ProductIndexRow product : products) {
@@ -90,8 +92,13 @@ public class IndexingService {
             }
 
             // 2. Indexing IMAGE embedding (chỉ xử lý nếu primary_image trỏ tới file JPEG/PNG cục bộ)
-            Optional<LocalImage> localImage = resolveLocalImage(product.primaryImage());
+            String imageWarning = diagnoseImage(product.primaryImage());
+            Optional<LocalImage> localImage = imageWarning == null ? resolveLocalImage(product.primaryImage()) : Optional.empty();
             if (localImage.isEmpty()) {
+                String reason = imageWarning != null
+                        ? imageWarning
+                        : "không tìm thấy file ảnh cục bộ hoặc vượt quá 5 MB";
+                imageWarnings.add(product.name() + ": " + reason);
                 continue;
             }
             try {
@@ -110,7 +117,7 @@ public class IndexingService {
             }
         }
 
-        return new ReindexSummary(indexedText, indexedImage, skipped, failed);
+        return new ReindexSummary(indexedText, indexedImage, skipped, failed, List.copyOf(imageWarnings));
     }
 
     private List<ProductIndexRow> loadProducts(Long productId) {
@@ -196,6 +203,21 @@ public class IndexingService {
         }
     }
 
+    private String diagnoseImage(String primaryImage) {
+        if (primaryImage == null || primaryImage.isBlank()) {
+            return "thiếu primary_image";
+        }
+        String normalized = primaryImage.trim();
+        if (normalized.startsWith("http://") || normalized.startsWith("https://") || normalized.contains("..")) {
+            return "chỉ hỗ trợ đường dẫn file ảnh cục bộ";
+        }
+        String lower = normalized.toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".jpg") && !lower.endsWith(".jpeg") && !lower.endsWith(".png")) {
+            return "định dạng chưa hỗ trợ (cần .jpg/.jpeg/.png cục bộ)";
+        }
+        return null;
+    }
+
     private Optional<LocalImage> resolveLocalImage(String primaryImage) {
         if (primaryImage == null || primaryImage.isBlank()) {
             return Optional.empty();
@@ -237,5 +259,5 @@ public class IndexingService {
 
     private record LocalImage(byte[] bytes, String mimeType) {}
 
-    public record ReindexSummary(int indexedText, int indexedImage, int skipped, int failed) {}
+    public record ReindexSummary(int indexedText, int indexedImage, int skipped, int failed, List<String> imageWarnings) {}
 }

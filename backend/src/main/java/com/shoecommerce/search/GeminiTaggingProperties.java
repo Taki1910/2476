@@ -13,7 +13,7 @@ public class GeminiTaggingProperties {
     private String apiKey = "";
     private String baseUrl = "https://generativelanguage.googleapis.com/v1beta";
     private String model = "gemini-3.8-flash";
-    private Duration timeout = Duration.ofSeconds(12);
+    private Duration timeout = Duration.ofSeconds(25);
     private int maxRetries = 2;
 
     public boolean isEnabled() { return enabled; }

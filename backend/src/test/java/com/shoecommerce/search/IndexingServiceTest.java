@@ -73,6 +73,8 @@ class IndexingServiceTest {
         assertThat(summary.indexedImage()).isEqualTo(0);
         assertThat(summary.skipped()).isEqualTo(1);
         assertThat(summary.failed()).isEqualTo(0);
+        assertThat(summary.imageWarnings()).hasSize(2);
+        assertThat(summary.imageWarnings().getFirst()).contains("thiếu primary_image");
         assertThat(embedCalls.get()).isEqualTo(1);
         verify(repo, never()).upsert(eq(1L), eq(EmbeddingKind.TEXT), any(), anyString(), anyString());
         verify(repo).upsert(eq(2L), eq(EmbeddingKind.TEXT), any(), eq("gemini-embedding-2"), anyString());
@@ -120,6 +122,7 @@ class IndexingServiceTest {
         assertThat(summary.failed()).isEqualTo(1);
         assertThat(summary.indexedText()).isEqualTo(1);
         assertThat(summary.skipped()).isEqualTo(0);
+        assertThat(summary.imageWarnings()).hasSize(2);
         verify(repo).upsert(eq(11L), eq(EmbeddingKind.TEXT), any(), eq("gemini-embedding-2"), anyString());
     }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import '../operations-ui'
 import { operationsApi } from '../operations-api'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { type ManagerProductListItem } from '../api'
 import { aiSearchApi, type ProductTagSuggestion, type ReindexSummary } from '../ai-search-api'
@@ -24,6 +24,18 @@ const tagSuggestion = ref<ProductTagSuggestion | null>(null)
 const reindexing = ref(false)
 const reindexError = ref('')
 const reindexSummary = ref<ReindexSummary | null>(null)
+const primaryImageWarning = computed(() => {
+  const path = draft.primaryImage.trim()
+  if (!path) return 'Lưu ý AI: nếu chưa có primary_image (.jpg/.jpeg/.png cục bộ), sản phẩm chỉ được tìm theo mô tả chữ.'
+  const lower = path.toLowerCase()
+  if (lower.startsWith('http://') || lower.startsWith('https://') || path.includes('..')) {
+    return 'Lưu ý AI: chỉ đường dẫn file ảnh cục bộ (ví dụ /products/ten-giay.jpg) mới được index cho tìm kiếm bằng ảnh.'
+  }
+  if (!lower.endsWith('.jpg') && !lower.endsWith('.jpeg') && !lower.endsWith('.png')) {
+    return 'Lưu ý AI: định dạng chưa hỗ trợ cho tìm kiếm bằng ảnh (hiện chỉ index .jpg, .jpeg, .png cục bộ).'
+  }
+  return ''
+})
 
 function onTagFileChange(event: Event) {
   const input = event.target as HTMLInputElement
@@ -114,9 +126,12 @@ onMounted(load)
       <div class="catalog-heading-actions"><strong>{{ products.length }} {{ t('products') }}</strong><button class="text-button" type="button" :disabled="reindexing" @click="reindexEmbeddings">{{ reindexing ? 'Đang cập nhật vector…' : 'Cập nhật vector AI' }}</button><button class="primary-button" type="button" :disabled="creating" @click="showCreate = !showCreate">{{ t(showCreate ? 'Close' : 'Create product') }}</button></div>
     </header>
     <p v-if="reindexError" class="form-error" role="alert">{{ reindexError }}</p>
-    <p v-if="reindexSummary" class="inline-state" role="status">
-      Đã cập nhật vector AI — Text: {{ reindexSummary.indexedText }}, Ảnh: {{ reindexSummary.indexedImage }}, Bỏ qua: {{ reindexSummary.skipped }}, Lỗi: {{ reindexSummary.failed }}.
-    </p>
+    <div v-if="reindexSummary" class="inline-state" role="status">
+      <p>Đã cập nhật vector AI — Text: {{ reindexSummary.indexedText }}, Ảnh: {{ reindexSummary.indexedImage }}, Bỏ qua: {{ reindexSummary.skipped }}, Lỗi: {{ reindexSummary.failed }}.</p>
+      <ul v-if="reindexSummary.imageWarnings?.length" class="warning-copy">
+        <li v-for="warning in reindexSummary.imageWarnings" :key="warning">{{ warning }}</li>
+      </ul>
+    </div>
 
     <form v-if="showCreate" class="catalog-identity-form catalog-create-form" @submit.prevent="createProduct">
       <div class="catalog-section-heading"><div><h2>{{ t('Create product') }}</h2><p>{{ t('Start with identity facts, then continue variants, pricing, inventory, content, and publication on the product workspace.') }}</p></div></div>
@@ -142,6 +157,7 @@ onMounted(load)
         <label><span>{{ t('Hero image reference') }}</span><input v-model.trim="draft.heroImage" maxlength="255" :disabled="creating"></label>
         <label><span>{{ t('Primary image reference') }}</span><input v-model.trim="draft.primaryImage" maxlength="255" :disabled="creating"></label>
       </div>
+      <p v-if="primaryImageWarning" class="warning-copy" role="note">{{ primaryImageWarning }}</p>
       <p v-if="createError" class="form-error" role="alert">{{ createError }}</p>
       <button class="primary-button" type="submit" :disabled="creating">{{ t(creating ? 'Creating…' : 'Create and continue') }}</button>
     </form>
