@@ -76,7 +76,9 @@ public class SecurityConfiguration {
                                 "/api/v1/reference/provinces/*/districts/*/wards").permitAll()
                         .requestMatchers("/api/v1/auth/me", "/api/v1/auth/logout").authenticated()
                         .requestMatchers(ShippingEstimateRateLimitFilter.REQUEST, StylingRequestRateLimitFilter.REQUEST,
-                                FitAnalysisRateLimitFilter.REQUEST).permitAll()
+                                FitAnalysisRateLimitFilter.REQUEST,
+                                AiSearchRateLimitFilter.IMAGE_REQUEST,
+                                AiSearchRateLimitFilter.SEMANTIC_REQUEST).permitAll()
                         .anyRequest().authenticated())
                 .formLogin(form -> form
                         .loginProcessingUrl("/api/v1/auth/login")
@@ -118,6 +120,7 @@ public class SecurityConfiguration {
                 .addFilterBefore(new ShippingEstimateRateLimitFilter(clock, errorWriter), CsrfFilter.class)
                 .addFilterAfter(new StylingRequestRateLimitFilter(clock, errorWriter), CsrfFilter.class)
                 .addFilterAfter(new FitAnalysisRateLimitFilter(clock, errorWriter), CsrfFilter.class)
+                .addFilterAfter(new AiSearchRateLimitFilter(clock, errorWriter), CsrfFilter.class)
                 .addFilterBefore(new LoginRateLimitFilter(loginRateLimiter, errorWriter), UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

@@ -1,0 +1,241 @@
+package com.shoecommerce.search;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Tạo và cập nhật vector embedding cho sản phẩm trong bảng dbo.product_embedding.
+ * Sử dụng content_hash (SHA-256) và tên model để tránh gọi lại API khi dữ liệu không đổi.
+ */
+@Service
+public class IndexingService {
+
+    private static final List<Path> LOCAL_IMAGE_ROOTS = List.of(
+            Path.of("frontend", "public"),
+            Path.of("..", "frontend", "public"),
+            Path.of("backend", "src", "main", "resources", "static"),
+            Path.of("src", "main", "resources", "static"));
+
+    private final EmbeddingClient embeddingClient;
+    private final ProductEmbeddingRepository embeddingRepository;
+    private final JdbcTemplate jdbcTemplate;
+
+    public IndexingService(
+            EmbeddingClient embeddingClient,
+            ProductEmbeddingRepository embeddingRepository,
+            JdbcTemplate jdbcTemplate) {
+        this.embeddingClient = embeddingClient;
+        this.embeddingRepository = embeddingRepository;
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    /**
+     * Backfill / cập nhật toàn bộ sản phẩm trong catalog_product.
+     * Nếu một sản phẩm bị lỗi khi gọi AI thì ghi nhận failed và tiếp tục các sản phẩm còn lại.
+     */
+    public ReindexSummary reindexAll() {
+        List<ProductIndexRow> products = loadProducts(null);
+        Map<Long, Set<String>> colorsByProduct = loadColorsByProduct(null);
+        return indexRows(products, colorsByProduct);
+    }
+
+    /**
+     * Tạo hoặc cập nhật embedding cho một sản phẩm cụ thể.
+     */
+    public ReindexSummary reindexProduct(long productId) {
+        List<ProductIndexRow> products = loadProducts(productId);
+        Map<Long, Set<String>> colorsByProduct = loadColorsByProduct(productId);
+        return indexRows(products, colorsByProduct);
+    }
+
+    private ReindexSummary indexRows(List<ProductIndexRow> products, Map<Long, Set<String>> colorsByProduct) {
+        int indexedText = 0;
+        int indexedImage = 0;
+        int skipped = 0;
+        int failed = 0;
+        String model = embeddingClient.modelName();
+
+        for (ProductIndexRow product : products) {
+            Set<String> colors = colorsByProduct.getOrDefault(product.id(), Set.of());
+            String canonicalText = buildProductText(product, colors);
+            String textHash = sha256(canonicalText.getBytes(StandardCharsets.UTF_8));
+
+            // 1. Indexing TEXT embedding
+            try {
+                Optional<String> existingHash = embeddingRepository.findContentHash(product.id(), EmbeddingKind.TEXT, model);
+                if (existingHash.isPresent() && textHash.equalsIgnoreCase(existingHash.get().trim())) {
+                    skipped++;
+                } else {
+                    List<Double> vector = embeddingClient.embedText(canonicalText);
+                    embeddingRepository.upsert(product.id(), EmbeddingKind.TEXT, vector, model, textHash);
+                    indexedText++;
+                }
+            } catch (RuntimeException ex) {
+                failed++;
+            }
+
+            // 2. Indexing IMAGE embedding (chỉ xử lý nếu primary_image trỏ tới file JPEG/PNG cục bộ)
+            Optional<LocalImage> localImage = resolveLocalImage(product.primaryImage());
+            if (localImage.isEmpty()) {
+                continue;
+            }
+            try {
+                LocalImage img = localImage.get();
+                String imageHash = sha256(img.bytes());
+                Optional<String> existingImageHash = embeddingRepository.findContentHash(product.id(), EmbeddingKind.IMAGE, model);
+                if (existingImageHash.isPresent() && imageHash.equalsIgnoreCase(existingImageHash.get().trim())) {
+                    skipped++;
+                } else {
+                    List<Double> vector = embeddingClient.embedImage(img.bytes(), img.mimeType());
+                    embeddingRepository.upsert(product.id(), EmbeddingKind.IMAGE, vector, model, imageHash);
+                    indexedImage++;
+                }
+            } catch (RuntimeException ex) {
+                failed++;
+            }
+        }
+
+        return new ReindexSummary(indexedText, indexedImage, skipped, failed);
+    }
+
+    private List<ProductIndexRow> loadProducts(Long productId) {
+        if (productId == null) {
+            return jdbcTemplate.query(
+                    """
+                            SELECT id, name, category, collection, primary_image
+                            FROM dbo.catalog_product
+                            ORDER BY id ASC
+                            """,
+                    (rs, rowNum) -> new ProductIndexRow(
+                            rs.getLong("id"),
+                            rs.getString("name"),
+                            rs.getString("category"),
+                            rs.getString("collection"),
+                            rs.getString("primary_image")));
+        }
+        return jdbcTemplate.query(
+                """
+                        SELECT id, name, category, collection, primary_image
+                        FROM dbo.catalog_product
+                        WHERE id = ?
+                        """,
+                (rs, rowNum) -> new ProductIndexRow(
+                        rs.getLong("id"),
+                        rs.getString("name"),
+                        rs.getString("category"),
+                        rs.getString("collection"),
+                        rs.getString("primary_image")),
+                productId);
+    }
+
+    private Map<Long, Set<String>> loadColorsByProduct(Long productId) {
+        String sql = productId == null
+                ? """
+                        SELECT DISTINCT product_id, color
+                        FROM dbo.catalog_product_variant
+                        WHERE color IS NOT NULL AND LTRIM(RTRIM(color)) <> ''
+                        ORDER BY product_id, color
+                        """
+                : """
+                        SELECT DISTINCT product_id, color
+                        FROM dbo.catalog_product_variant
+                        WHERE product_id = ? AND color IS NOT NULL AND LTRIM(RTRIM(color)) <> ''
+                        ORDER BY product_id, color
+                        """;
+        Map<Long, Set<String>> result = new LinkedHashMap<>();
+        if (productId == null) {
+            jdbcTemplate.query(sql, rs -> {
+                result.computeIfAbsent(rs.getLong("product_id"), ignored -> new LinkedHashSet<>())
+                        .add(rs.getString("color").trim());
+            });
+        } else {
+            jdbcTemplate.query(sql, rs -> {
+                result.computeIfAbsent(rs.getLong("product_id"), ignored -> new LinkedHashSet<>())
+                        .add(rs.getString("color").trim());
+            }, productId);
+        }
+        return result;
+    }
+
+    static String buildProductText(ProductIndexRow product, Set<String> colors) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Sản phẩm: ").append(product.name());
+        if (product.category() != null && !product.category().isBlank()) {
+            sb.append(" | Danh mục: ").append(product.category().trim());
+        }
+        if (product.collection() != null && !product.collection().isBlank()) {
+            sb.append(" | Bộ sưu tập: ").append(product.collection().trim());
+        }
+        if (colors != null && !colors.isEmpty()) {
+            sb.append(" | Màu sắc: ").append(String.join(", ", colors));
+        }
+        return sb.toString();
+    }
+
+    static String sha256(byte[] content) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(content));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("Không tìm thấy thuật toán SHA-256.", ex);
+        }
+    }
+
+    private Optional<LocalImage> resolveLocalImage(String primaryImage) {
+        if (primaryImage == null || primaryImage.isBlank()) {
+            return Optional.empty();
+        }
+        String normalized = primaryImage.trim();
+        if (normalized.startsWith("http://") || normalized.startsWith("https://") || normalized.contains("..")) {
+            return Optional.empty();
+        }
+        String lower = normalized.toLowerCase(Locale.ROOT);
+        String mimeType;
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            mimeType = "image/jpeg";
+        } else if (lower.endsWith(".png")) {
+            mimeType = "image/png";
+        } else {
+            return Optional.empty();
+        }
+
+        String relative = normalized.startsWith("/") ? normalized.substring(1) : normalized;
+        for (Path root : LOCAL_IMAGE_ROOTS) {
+            Path candidate = root.resolve(relative).normalize();
+            if (!candidate.startsWith(root.normalize()) || !Files.isRegularFile(candidate)) {
+                continue;
+            }
+            try {
+                byte[] bytes = Files.readAllBytes(candidate);
+                if (bytes.length == 0 || bytes.length > SearchService.MAX_IMAGE_BYTES) {
+                    return Optional.empty();
+                }
+                return Optional.of(new LocalImage(bytes, mimeType));
+            } catch (IOException ex) {
+                return Optional.empty();
+            }
+        }
+        return Optional.empty();
+    }
+
+    record ProductIndexRow(long id, String name, String category, String collection, String primaryImage) {}
+
+    private record LocalImage(byte[] bytes, String mimeType) {}
+
+    public record ReindexSummary(int indexedText, int indexedImage, int skipped, int failed) {}
+}

@@ -4,6 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, type InterpretedQuery, type ProductSummary, type PublicOffer } from '../api'
 import StorefrontHomepage from '../components/StorefrontHomepage.vue'
 import StorefrontIntentLinks from '../components/StorefrontIntentLinks.vue'
+import AiShoeSearchPanel from '../components/AiShoeSearchPanel.vue'
 import ProductPresentationSummary from '../components/ProductPresentationSummary.vue'
 import { errorCopy, formatPromotionBadge, formatSizeAvailability, formatVnd } from '../format'
 import { locale, messageLabel, t } from '../i18n'
@@ -312,6 +313,7 @@ onMounted(async () => {
         <button v-for="item in occasionShortcuts" :key="item.label" type="button" class="occasion-chip" @click="selectQuickCategory(chipQuery(item))">{{ t(item.label) }}</button>
       </div>
     </form>
+    <AiShoeSearchPanel />
   </div>
 
   <StorefrontHomepage :homepage="homepage" :loading="merchandisingLoading" :failed="merchandisingFailed">
