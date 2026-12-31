@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -38,8 +39,15 @@ public class SearchController {
     @GetMapping("/semantic")
     public List<SearchService.SearchProductResult> searchByText(
             @RequestParam("q") String query,
-            @RequestParam(name = "limit", defaultValue = "8") int limit) {
-        return searchService.searchByText(query, limit);
+            @RequestParam(name = "limit", defaultValue = "8") int limit,
+            @RequestParam(name = "minPrice", required = false) BigDecimal minPrice,
+            @RequestParam(name = "maxPrice", required = false) BigDecimal maxPrice,
+            @RequestParam(name = "category", required = false) String category,
+            @RequestParam(name = "color", required = false) String color,
+            @RequestParam(name = "inStock", required = false) Boolean inStock) {
+        ProductEmbeddingRepository.SearchFilter filter = new ProductEmbeddingRepository.SearchFilter(
+                minPrice, maxPrice, category, color, inStock);
+        return searchService.searchByText(query, limit, filter);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

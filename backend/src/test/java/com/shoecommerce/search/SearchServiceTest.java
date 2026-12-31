@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.mock.web.MockMultipartFile;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -15,8 +16,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -132,5 +135,92 @@ class SearchServiceTest {
         assertThatThrownBy(() -> service.searchByImage(file, 8))
                 .isInstanceOf(EmbeddingException.class)
                 .hasMessageContaining("429");
+    }
+
+    @Test
+    void searchByText_prefersExplicitFilterOverAiRewrittenFilter() {
+        ProductEmbeddingRepository repo = mock(ProductEmbeddingRepository.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        QueryRewriteClient rewriteClient = raw -> new QueryRewriteClient.RewrittenQuery(
+                "giày trắng đi học êm chân",
+                null,
+                new BigDecimal("1000000"),
+                "trắng",
+                "Everyday");
+        SearchService service = new SearchService(fakeClient, repo, jdbc, Clock.systemUTC(), rewriteClient, 0.45);
+
+        when(repo.findNearest(
+                eq(EmbeddingKind.TEXT),
+                any(),
+                eq(5),
+                any(LocalDateTime.class),
+                any(ProductEmbeddingRepository.SearchFilter.class),
+                eq(0.45)))
+                .thenReturn(List.of());
+
+        ProductEmbeddingRepository.SearchFilter explicit = new ProductEmbeddingRepository.SearchFilter(
+                new BigDecimal("500000"),
+                new BigDecimal("2000000"),
+                null,
+                "đen",
+                Boolean.TRUE);
+
+        service.searchByText("giày trắng đi học dưới 1 củ", 5, explicit);
+
+        verify(repo).findNearest(
+                eq(EmbeddingKind.TEXT),
+                any(),
+                eq(5),
+                any(LocalDateTime.class),
+                argThat(f -> f.minPrice().compareTo(new BigDecimal("500000")) == 0
+                        && f.maxPrice().compareTo(new BigDecimal("2000000")) == 0
+                        && "Everyday".equals(f.category())
+                        && "đen".equals(f.color())
+                        && Boolean.TRUE.equals(f.inStock())),
+                eq(0.45));
+    }
+
+    @Test
+    void searchByText_fallsBackToRawQueryWhenRewriteFails() {
+        ProductEmbeddingRepository repo = mock(ProductEmbeddingRepository.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        QueryRewriteClient failingRewrite = raw -> {
+            throw new RuntimeException("timeout");
+        };
+        EmbeddingClient spyEmbedder = mock(EmbeddingClient.class);
+        when(spyEmbedder.embedText("giày chạy bộ êm")).thenReturn(List.of(0.1, 0.2, 0.3));
+
+        SearchService service = new SearchService(spyEmbedder, repo, jdbc, Clock.systemUTC(), failingRewrite, 0.45);
+        when(repo.findNearest(eq(EmbeddingKind.TEXT), any(), anyInt(), any(), any(), eq(0.45)))
+                .thenReturn(List.of());
+
+        List<SearchService.SearchProductResult> results = service.searchByText("giày chạy bộ êm", 8);
+
+        assertThat(results).isEmpty();
+        verify(spyEmbedder).embedText("giày chạy bộ êm");
+    }
+
+    @Test
+    void queryRewriteProperties_defaultsDisabledAndCapsTimeoutAt5Seconds() {
+        GeminiQueryRewriteProperties props = new GeminiQueryRewriteProperties();
+        assertThat(props.isEnabled()).isFalse();
+        assertThat(props.getTimeout()).isEqualTo(java.time.Duration.ofSeconds(5));
+
+        props.setTimeout(java.time.Duration.ofSeconds(30));
+        assertThat(props.getTimeout()).isEqualTo(java.time.Duration.ofSeconds(5));
+    }
+
+    @Test
+    void searchByText_defaultsMaxDistanceDisabled() {
+        ProductEmbeddingRepository repo = mock(ProductEmbeddingRepository.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SearchService service = new SearchService(fakeClient, repo, jdbc, Clock.systemUTC());
+
+        when(repo.findNearest(eq(EmbeddingKind.TEXT), any(), anyInt(), any(), any(), eq(null)))
+                .thenReturn(List.of());
+
+        service.searchByText("giày chạy bộ", 8);
+
+        verify(repo).findNearest(eq(EmbeddingKind.TEXT), any(), eq(8), any(), any(), eq(null));
     }
 }

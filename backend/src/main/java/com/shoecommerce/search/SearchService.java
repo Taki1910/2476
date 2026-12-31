@@ -1,5 +1,9 @@
 package com.shoecommerce.search;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -22,6 +26,8 @@ import java.util.stream.Collectors;
 @Service
 public class SearchService {
 
+    private static final Logger log = LoggerFactory.getLogger(SearchService.class);
+
     public static final int DEFAULT_TOP_K = 8;
     public static final long MAX_IMAGE_BYTES = 5L * 1024 * 1024; // 5 MB
     public static final int MAX_QUERY_LENGTH = 300;
@@ -31,16 +37,54 @@ public class SearchService {
     private final ProductEmbeddingRepository embeddingRepository;
     private final JdbcTemplate jdbcTemplate;
     private final Clock clock;
+    private final QueryRewriteClient queryRewriteClient;
+    private final Double textMaxDistance;
 
     public SearchService(
             EmbeddingClient embeddingClient,
             ProductEmbeddingRepository embeddingRepository,
             JdbcTemplate jdbcTemplate,
             Clock clock) {
+        this(embeddingClient, embeddingRepository, jdbcTemplate, clock, null, (Double) null);
+    }
+
+    @Autowired
+    public SearchService(
+            EmbeddingClient embeddingClient,
+            ProductEmbeddingRepository embeddingRepository,
+            JdbcTemplate jdbcTemplate,
+            Clock clock,
+            @Autowired(required = false) QueryRewriteClient queryRewriteClient,
+            @Value("${shoecommerce.search.text-max-distance:}") String textMaxDistanceRaw) {
         this.embeddingClient = embeddingClient;
         this.embeddingRepository = embeddingRepository;
         this.jdbcTemplate = jdbcTemplate;
         this.clock = clock;
+        this.queryRewriteClient = queryRewriteClient;
+        this.textMaxDistance = parseOptionalMaxDistance(textMaxDistanceRaw);
+    }
+
+    SearchService(
+            EmbeddingClient embeddingClient,
+            ProductEmbeddingRepository embeddingRepository,
+            JdbcTemplate jdbcTemplate,
+            Clock clock,
+            QueryRewriteClient queryRewriteClient,
+            Double textMaxDistance) {
+        this.embeddingClient = embeddingClient;
+        this.embeddingRepository = embeddingRepository;
+        this.jdbcTemplate = jdbcTemplate;
+        this.clock = clock;
+        this.queryRewriteClient = queryRewriteClient;
+        this.textMaxDistance = (textMaxDistance != null && textMaxDistance > 0.0) ? textMaxDistance : null;
+    }
+
+    private static Double parseOptionalMaxDistance(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        double value = Double.parseDouble(raw.trim());
+        return value > 0.0 ? value : null;
     }
 
     /**
@@ -76,6 +120,19 @@ public class SearchService {
      * Tìm tối đa 8 mẫu giày phù hợp nhất với câu mô tả nhu cầu của khách.
      */
     public List<SearchProductResult> searchByText(String query, int limit) {
+        return searchByText(query, limit, ProductEmbeddingRepository.SearchFilter.empty());
+    }
+
+    /**
+     * Hybrid semantic search:
+     * 1) Chuẩn hóa truy vấn & bóc tách filter bằng QueryRewriteClient (fail-safe về câu gốc).
+     * 2) Filter người dùng truyền tường minh luôn được ưu tiên hơn filter AI đề xuất.
+     * 3) Lọc SQL tất định + xếp hạng Cosine + loại kết quả vượt ngưỡng textMaxDistance.
+     */
+    public List<SearchProductResult> searchByText(
+            String query,
+            int limit,
+            ProductEmbeddingRepository.SearchFilter explicitFilter) {
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Vui lòng nhập mô tả sản phẩm cần tìm.");
         }
@@ -85,10 +142,53 @@ public class SearchService {
         }
 
         int safeLimit = sanitizeLimit(limit);
-        List<Double> queryVector = embeddingClient.embedText(trimmed);
+        QueryRewriteClient.RewrittenQuery rewritten = safeRewrite(trimmed);
+        ProductEmbeddingRepository.SearchFilter mergedFilter = mergeFilters(explicitFilter, rewritten);
+
+        List<Double> queryVector = embeddingClient.embedText(rewritten.cleanQuery());
         List<ProductEmbeddingRepository.SimilarityMatch> matches =
-                embeddingRepository.findNearest(EmbeddingKind.TEXT, queryVector, safeLimit, nowUtc());
+                embeddingRepository.findNearest(
+                        EmbeddingKind.TEXT,
+                        queryVector,
+                        safeLimit,
+                        nowUtc(),
+                        mergedFilter,
+                        textMaxDistance);
+
+        if (matches.isEmpty()) {
+            log.info("Semantic search returned no matches (rawQuery='{}', cleanQuery='{}', maxDistance={})",
+                    trimmed, rewritten.cleanQuery(), textMaxDistance);
+        }
         return hydrateProducts(matches);
+    }
+
+    private QueryRewriteClient.RewrittenQuery safeRewrite(String rawQuery) {
+        if (queryRewriteClient == null) {
+            return QueryRewriteClient.RewrittenQuery.raw(rawQuery);
+        }
+        try {
+            QueryRewriteClient.RewrittenQuery rewritten = queryRewriteClient.rewrite(rawQuery);
+            if (rewritten == null || rewritten.cleanQuery() == null || rewritten.cleanQuery().isBlank()) {
+                return QueryRewriteClient.RewrittenQuery.raw(rawQuery);
+            }
+            return rewritten;
+        } catch (RuntimeException ex) {
+            log.warn("QueryRewriteClient threw unexpected exception, using raw query: {}", ex.getMessage());
+            return QueryRewriteClient.RewrittenQuery.raw(rawQuery);
+        }
+    }
+
+    private ProductEmbeddingRepository.SearchFilter mergeFilters(
+            ProductEmbeddingRepository.SearchFilter explicit,
+            QueryRewriteClient.RewrittenQuery rewritten) {
+        ProductEmbeddingRepository.SearchFilter user =
+                explicit == null ? ProductEmbeddingRepository.SearchFilter.empty() : explicit;
+        return new ProductEmbeddingRepository.SearchFilter(
+                user.minPrice() != null ? user.minPrice() : rewritten.minPrice(),
+                user.maxPrice() != null ? user.maxPrice() : rewritten.maxPrice(),
+                user.hasCategory() ? user.category() : rewritten.category(),
+                user.hasColor() ? user.color() : rewritten.color(),
+                user.inStock());
     }
 
     private LocalDateTime nowUtc() {
